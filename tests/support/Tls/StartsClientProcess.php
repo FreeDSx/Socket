@@ -11,13 +11,13 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
-namespace Tests\Integration\FreeDSx\Socket;
+namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
 
 trait StartsClientProcess
 {
-    private const AUTOLOADER = __DIR__ . '/../../vendor/autoload.php';
+    private const AUTOLOADER = __DIR__ . '/../../../vendor/autoload.php';
 
     /**
      * Calls the class's run() with the given arguments in a new PHP process with the given pipes.

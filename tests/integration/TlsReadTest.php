@@ -16,8 +16,10 @@ namespace Tests\Integration\FreeDSx\Socket;
 use FreeDSx\Socket\SocketServerOptions;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use Tests\Unit\FreeDSx\Socket\ReadiesAnotherCoroutine;
-use Tests\Unit\FreeDSx\Socket\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\Coroutine\ReadiesAnotherCoroutine;
+use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\Tls\RecordSendingTlsClient;
+use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 use Throwable;
 
 final class TlsReadTest extends TestCase

@@ -18,7 +18,9 @@ use FreeDSx\Socket\SocketServerOptions;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use Tests\Unit\FreeDSx\Socket\BoundsRunawaySpins;
+use Tests\Support\FreeDSx\Socket\BoundsRunawaySpins;
+use Tests\Support\FreeDSx\Socket\Tls\ClosingTlsClient;
+use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 use Throwable;
 
 final class TlsWriteTest extends TestCase

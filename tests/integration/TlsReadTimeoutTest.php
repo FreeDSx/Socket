@@ -17,7 +17,9 @@ use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\SocketServerOptions;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use Tests\Unit\FreeDSx\Socket\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\Tls\PartialTlsRecordClient;
+use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 use Throwable;
 
 final class TlsReadTimeoutTest extends TestCase

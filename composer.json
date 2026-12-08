@@ -36,7 +36,8 @@
   "autoload-dev": {
     "psr-4": {
       "Tests\\Unit\\FreeDSx\\Socket\\": "tests/unit",
-      "Tests\\Integration\\FreeDSx\\Socket\\": "tests/integration"
+      "Tests\\Integration\\FreeDSx\\Socket\\": "tests/integration",
+      "Tests\\Support\\FreeDSx\\Socket\\": "tests/support"
     }
   },
   "config": {

@@ -17,9 +17,9 @@ use FreeDSx\Socket\Exception\WriteTimeoutException;
 use FreeDSx\Socket\Timeout\BlockingSelectEnforcer;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use Tests\Unit\FreeDSx\Socket\BoundsRunawaySpins;
-use Tests\Unit\FreeDSx\Socket\HoldsDescriptorsPastSelect;
-use Tests\Unit\FreeDSx\Socket\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\BoundsRunawaySpins;
+use Tests\Support\FreeDSx\Socket\HoldsDescriptorsPastSelect;
+use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
 
 final class BlockingSelectEnforcerTest extends TestCase
 {

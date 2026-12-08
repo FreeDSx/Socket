@@ -11,51 +11,70 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
-namespace Tests\Integration\FreeDSx\Socket;
+namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
 
 /**
- * A TLS client in its own process that sends only the start of a record.
+ * A TLS client in its own process that sends a number of records as soon as its handshake completes.
  */
-final class PartialTlsRecordClient
+final class RecordSendingTlsClient
 {
     use StartsClientProcess;
 
-    /**
-     * A record header that announces more bytes than ever follow it.
-     */
-    private const PARTIAL_RECORD = "\x17\x03\x03\x04\x00partial";
+    private const SENT = 'sent';
 
     /**
      * @param resource $process
      * @param resource $input
+     * @param resource $output
      */
     private function __construct(
         private $process,
         private $input,
+        private $output,
     ) {
     }
 
     /**
-     * Connects to the port and sends the partial record once the delay in seconds has passed.
+     * Connects to the port from a new process that sends the given number of records of the given size.
      */
     public static function start(
         int $port,
-        float $delay,
+        int $records,
+        int $recordSize,
     ): self {
         [$process, $pipes] = self::startProcess(
             [
                 $port,
-                $delay,
+                $records,
+                $recordSize,
             ],
-            [0 => ['pipe', 'r']],
+            [
+                0 => ['pipe', 'r'],
+                1 => ['pipe', 'w'],
+            ],
         );
 
         return new self(
             $process,
             $pipes[0],
+            $pipes[1],
         );
+    }
+
+    /**
+     * Waits until the client has written all of its records.
+     */
+    public function awaitSent(): void
+    {
+        while (($line = fgets($this->output)) !== false) {
+            if (trim($line) === self::SENT) {
+                return;
+            }
+        }
+
+        throw new RuntimeException('The client did not send its records.');
     }
 
     /**
@@ -64,6 +83,7 @@ final class PartialTlsRecordClient
     public function stop(): void
     {
         fclose($this->input);
+        fclose($this->output);
         proc_close($this->process);
     }
 
@@ -72,10 +92,11 @@ final class PartialTlsRecordClient
      */
     public static function run(
         int $port,
-        float $delay,
+        int $records,
+        int $recordSize,
     ): void {
         $client = stream_socket_client(
-            'tcp://127.0.0.1:' . $port,
+            'ssl://127.0.0.1:' . $port,
             $errorNumber,
             $errorMessage,
             5.0,
@@ -91,20 +112,18 @@ final class PartialTlsRecordClient
             throw new RuntimeException('Unable to connect: ' . $errorMessage);
         }
 
-        // Taken before TLS starts, since a stream with TLS on cannot be imported.
-        $raw = socket_import_stream($client);
-        stream_set_timeout(
-            $client,
-            5,
-        );
-        if ($raw === false || stream_socket_enable_crypto($client, true, STREAM_CRYPTO_METHOD_TLS_CLIENT) !== true) {
-            throw new RuntimeException('Unable to start TLS.');
+        for ($i = 0; $i < $records; $i++) {
+            fwrite(
+                $client,
+                str_repeat(
+                    'x',
+                    $recordSize,
+                ),
+            );
         }
-
-        usleep((int) ($delay * 1_000_000));
-        socket_write(
-            $raw,
-            self::PARTIAL_RECORD,
+        fwrite(
+            STDOUT,
+            self::SENT . PHP_EOL,
         );
         fgets(STDIN);
     }
