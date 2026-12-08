@@ -35,11 +35,6 @@ use function stream_socket_server;
 class SocketServer extends Socket
 {
     /**
-     * The longest wait select accepts on every platform, in seconds.
-     */
-    private const MAX_WAIT_SECONDS = 86_400.0;
-
-    /**
      * Bounds the accept call itself in seconds, since a coroutine-hooked accept without a timeout waits for a client.
      */
     private const ACCEPT_WAIT_SECONDS = 0.01;

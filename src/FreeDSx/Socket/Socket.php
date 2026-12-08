@@ -16,6 +16,7 @@ namespace FreeDSx\Socket;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
+use FreeDSx\Socket\Timeout\PollBackoff;
 use FreeDSx\Socket\Timeout\ReadDeadline;
 use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
 use FreeDSx\Socket\Tls\Certificate;
@@ -23,6 +24,7 @@ use OpenSSLCertificate;
 
 use function error_get_last;
 use function fclose;
+use function feof;
 use function fmod;
 use function fread;
 use function fwrite;
@@ -30,6 +32,7 @@ use function is_array;
 use function is_resource;
 use function is_string;
 use function max;
+use function min;
 use function sprintf;
 use function stream_context_create;
 use function stream_context_get_options;
@@ -41,6 +44,7 @@ use function stream_socket_client;
 use function stream_socket_enable_crypto;
 use function stream_socket_get_name;
 use function stream_socket_shutdown;
+use function usleep;
 
 /**
  * Represents a generic socket.
@@ -52,6 +56,11 @@ class Socket
     private const MICROSECONDS_PER_SECOND = 1_000_000;
 
     private const MINIMUM_STREAM_TIMEOUT = 0.001;
+
+    /**
+     * The longest wait select accepts on every platform, in seconds.
+     */
+    protected const MAX_WAIT_SECONDS = 86_400.0;
 
     protected bool $isEncrypted = false;
 
@@ -136,10 +145,19 @@ class Socket
         $stream,
         ReadDeadline $deadline,
     ): string|false {
-        $this->awaitReadable(
+        if (stream_get_meta_data($stream)['unread_bytes'] > 0) {
+            return $this->readWithoutBlocking($stream);
+        }
+        $isSelectable = $this->awaitReadable(
             $stream,
             $deadline,
         );
+        if (!$isSelectable) {
+            return $this->readByPolling(
+                $stream,
+                $deadline,
+            );
+        }
         $streamTimeout = $deadline->streamTimeout();
         if ($streamTimeout === null) {
             return $this->fetch(
@@ -218,38 +236,126 @@ class Socket
      * Waiting here returns on EINTR and lets the caller run its signal handlers.
      *
      * @param resource $stream
+     * @return bool false when a select cannot watch the stream, as past FD_SETSIZE or once it is closed.
      * @throws IdleTimeoutException|ReadTimeoutException
      */
     private function awaitReadable(
         $stream,
         ReadDeadline $deadline,
-    ): void {
-        if (stream_get_meta_data($stream)['unread_bytes'] > 0) {
-            return;
-        }
+    ): bool {
         if (!$this->skippedLastWait && self::selectReadable($stream, 0.0) > 0) {
             $this->skippedLastWait = true;
 
-            return;
+            return true;
         }
         $this->skippedLastWait = false;
 
+        return $this->selectUntilReadable(
+            $stream,
+            $deadline,
+        );
+    }
+
+    /**
+     * Selects until the stream is readable or the deadline passes, returning false when a select cannot watch it.
+     *
+     * @param resource $stream
+     * @throws IdleTimeoutException|ReadTimeoutException
+     */
+    private function selectUntilReadable(
+        $stream,
+        ReadDeadline $deadline,
+    ): bool {
         while (true) {
+            $remaining = $deadline->remaining();
             $ready = self::selectReadable(
                 $stream,
-                $deadline->remaining(),
+                $remaining === null
+                    ? null
+                    : min(
+                        $remaining,
+                        self::MAX_WAIT_SECONDS,
+                    ),
             );
-
-            if ($ready > 0) {
-                return;
+            if ($ready === false && is_resource($stream)) {
+                $ready = self::selectReadable(
+                    $stream,
+                    0.0,
+                );
             }
-            if (!is_resource($stream)) {
-                return;
+            if ($ready === false || !is_resource($stream)) {
+                return false;
+            }
+            if ($ready > 0) {
+                return true;
             }
             if ($deadline->hasPassed()) {
                 throw $deadline->exceeded();
             }
         }
+    }
+
+    /**
+     * Reads by retrying without blocking, for a stream a select cannot watch.
+     *
+     * @param resource $stream
+     * @throws IdleTimeoutException|ReadTimeoutException
+     */
+    private function readByPolling(
+        $stream,
+        ReadDeadline $deadline,
+    ): string|false {
+        if (!is_resource($stream)) {
+            return false;
+        }
+        stream_set_blocking(
+            $stream,
+            false,
+        );
+
+        try {
+            return $this->pollForData(
+                $stream,
+                $deadline,
+            );
+        } finally {
+            if (is_resource($stream)) {
+                stream_set_blocking(
+                    $stream,
+                    true,
+                );
+            }
+        }
+    }
+
+    /**
+     * @param resource $stream
+     * @throws IdleTimeoutException|ReadTimeoutException
+     */
+    private function pollForData(
+        $stream,
+        ReadDeadline $deadline,
+    ): string|false {
+        $backoff = new PollBackoff();
+
+        while (is_resource($stream)) {
+            $data = fread(
+                $stream,
+                $this->options->getBufferSize(),
+            );
+            if ($data !== false && $data !== '') {
+                return $data;
+            }
+            if (feof($stream)) {
+                return false;
+            }
+            if ($deadline->hasPassed()) {
+                throw $deadline->exceeded();
+            }
+            usleep($backoff->next());
+        }
+
+        return false;
     }
 
     /**

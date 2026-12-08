@@ -13,14 +13,21 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket\Timeout;
 
+use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
 
 use function error_clear_last;
+use function error_get_last;
+use function fmod;
 use function fwrite;
+use function max;
+use function microtime;
+use function min;
 use function sprintf;
 use function stream_select;
 use function stream_set_blocking;
 use function substr;
+use function usleep;
 
 /**
  * Bounds a stalled send with a blocking stream_select loop.
@@ -31,43 +38,27 @@ final class BlockingSelectEnforcer implements WriteTimeoutEnforcerInterface
 {
     use ThrowsWriteError;
 
+    /**
+     * The longest wait select accepts on every platform, in seconds.
+     */
+    private const MAX_WAIT_SECONDS = 86_400.0;
+
     public function write(
         $stream,
         string $data,
         int $timeout,
     ): void {
-        $remaining = $data;
-
         stream_set_blocking(
             $stream,
             false,
         );
 
         try {
-            while ($remaining !== '') {
-                $write = [$stream];
-                $read = [];
-                $except = [];
-                $ready = @stream_select(
-                    $read,
-                    $write,
-                    $except,
-                    $timeout,
-                );
-
-                // The write itself decides whether the socket is still usable.
-                if ($ready === 0) {
-                    throw new WriteTimeoutException(sprintf(
-                        'The write operation timed out after %d seconds.',
-                        $timeout,
-                    ));
-                }
-
-                $remaining = $this->writeRemaining(
-                    $stream,
-                    $remaining,
-                );
-            }
+            $this->writeAll(
+                $stream,
+                $data,
+                $timeout,
+            );
         } finally {
             @stream_set_blocking(
                 $stream,
@@ -77,9 +68,86 @@ final class BlockingSelectEnforcer implements WriteTimeoutEnforcerInterface
     }
 
     /**
-     * Writes what is left and returning what still has to go out.
+     * Sends everything, failing once a whole timeout passes without any of it going out.
      *
      * @param resource $stream
+     * @throws WriteTimeoutException|ConnectionException
+     */
+    private function writeAll(
+        $stream,
+        string $remaining,
+        int $timeout,
+    ): void {
+        $deadline = microtime(true) + $timeout;
+        $backoff = new PollBackoff();
+
+        while ($remaining !== '') {
+            $this->awaitWritable(
+                $stream,
+                $deadline,
+                $timeout,
+            );
+            $left = $this->writeRemaining(
+                $stream,
+                $remaining,
+            );
+            if ($left !== $remaining) {
+                $remaining = $left;
+                $deadline = microtime(true) + $timeout;
+                $backoff->reset();
+
+                continue;
+            }
+            if (microtime(true) >= $deadline) {
+                $this->throwTimedOut($timeout);
+            }
+            usleep($backoff->next());
+        }
+    }
+
+    /**
+     * Waits for room to write until the deadline, going straight to the write when a select cannot watch the stream.
+     *
+     * @param resource $stream
+     * @throws WriteTimeoutException
+     */
+    private function awaitWritable(
+        $stream,
+        float $deadline,
+        int $timeout,
+    ): void {
+        $seconds = min(
+            max(
+                0.0,
+                $deadline - microtime(true),
+            ),
+            self::MAX_WAIT_SECONDS,
+        );
+        $read = [];
+        $write = [$stream];
+        $except = [];
+        $ready = @stream_select(
+            $read,
+            $write,
+            $except,
+            (int) $seconds,
+            (int) (fmod(
+                $seconds,
+                1.0,
+            ) * 1_000_000),
+        );
+
+        // The write itself decides whether the socket is still usable.
+        if ($ready === 0 && microtime(true) >= $deadline) {
+            $this->throwTimedOut($timeout);
+        }
+    }
+
+    /**
+     * Writes what it can of what is left, returning what still has to go out.
+     *
+     * @param resource $stream
+     * @throws ConnectionException
      */
     private function writeRemaining(
         $stream,
@@ -91,7 +159,8 @@ final class BlockingSelectEnforcer implements WriteTimeoutEnforcerInterface
             $remaining,
         );
 
-        if ($written === false) {
+        // A TLS write to a closed peer sends nothing and leaves an error, where a full buffer leaves none.
+        if ($written === false || ($written === 0 && error_get_last() !== null)) {
             $this->throwWriteError();
         }
 
@@ -99,5 +168,13 @@ final class BlockingSelectEnforcer implements WriteTimeoutEnforcerInterface
             $remaining,
             $written,
         );
+    }
+
+    private function throwTimedOut(int $timeout): never
+    {
+        throw new WriteTimeoutException(sprintf(
+            'The write operation timed out after %d seconds.',
+            $timeout,
+        ));
     }
 }
