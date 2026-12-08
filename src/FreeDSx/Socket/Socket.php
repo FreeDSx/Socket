@@ -58,6 +58,11 @@ class Socket
     private const MINIMUM_STREAM_TIMEOUT = 0.001;
 
     /**
+     * The longest a read waits on its own socket to give other work a turn, in microseconds.
+     */
+    private const GIVE_WAY_MICROSECONDS = 1_000;
+
+    /**
      * The longest wait select accepts on every platform, in seconds.
      */
     protected const MAX_WAIT_SECONDS = 86_400.0;
@@ -119,20 +124,75 @@ class Socket
                 : $data;
         }
 
-        // Bytes decrypted into the TLS buffer are off the wire already.
-        $buffered = $this->isEncrypted
-            ? $this->readWithoutBlocking($stream)
-            : '';
+        $taken = $this->takeWithoutWaiting($stream);
+        if ($taken !== '') {
+            return $taken;
+        }
 
-        return $buffered !== ''
-            ? $buffered
-            : $this->readBlocking(
+        return $this->readBlocking(
+            $stream,
+            ReadDeadline::start(
+                $this->options->getTimeoutRead(),
+                $timeout,
+            ),
+        );
+    }
+
+    /**
+     * Takes bytes that are already here, or an empty string when the read has to wait for more.
+     *
+     * @param resource $stream
+     */
+    private function takeWithoutWaiting($stream): string
+    {
+        $held = stream_get_meta_data($stream)['unread_bytes'];
+        if ($held > 0) {
+            return $this->readWithoutBlocking(
                 $stream,
-                ReadDeadline::start(
-                    $this->options->getTimeoutRead(),
-                    $timeout,
+                min(
+                    $held,
+                    $this->options->getBufferSize(),
                 ),
             );
+        }
+        if (!$this->isEncrypted) {
+            return '';
+        }
+
+        // Select cannot see bytes TLS has already decrypted.
+        $taken = $this->readWithoutBlocking($stream);
+        if ($taken !== '') {
+            $this->giveWayOnTheSecondReadWithoutWaiting($stream);
+        }
+
+        return $taken;
+    }
+
+    /**
+     * Gives other work a turn on the second read in a row that did not wait, by briefly waiting on this socket.
+     *
+     * @param resource $stream
+     */
+    private function giveWayOnTheSecondReadWithoutWaiting($stream): void
+    {
+        if (!$this->skippedLastWait) {
+            $this->skippedLastWait = true;
+
+            return;
+        }
+        $this->skippedLastWait = false;
+
+        // A read select would return at once for bytes PHP already holds.
+        $read = [];
+        $write = [$stream];
+        $except = [];
+        @stream_select(
+            $read,
+            $write,
+            $except,
+            0,
+            self::GIVE_WAY_MICROSECONDS,
+        );
     }
 
     /**
@@ -145,9 +205,6 @@ class Socket
         $stream,
         ReadDeadline $deadline,
     ): string|false {
-        if (stream_get_meta_data($stream)['unread_bytes'] > 0) {
-            return $this->readWithoutBlocking($stream);
-        }
         $isSelectable = $this->awaitReadable(
             $stream,
             $deadline,
@@ -212,15 +269,18 @@ class Socket
      * Take whatever is already buffered without waiting.
      *
      * @param resource $stream
+     * @param positive-int|null $length The most bytes to take, the buffer size when null.
      * @return string Whatever is in the buffer. Empty string when nothing is.
      */
-    private function readWithoutBlocking($stream): string
-    {
+    private function readWithoutBlocking(
+        $stream,
+        ?int $length = null,
+    ): string {
         stream_set_blocking($stream, false);
 
         $data = fread(
             $stream,
-            $this->options->getBufferSize(),
+            $length ?? $this->options->getBufferSize(),
         );
 
         stream_set_blocking($stream, true);
