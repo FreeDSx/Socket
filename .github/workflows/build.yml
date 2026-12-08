@@ -4,6 +4,7 @@ jobs:
   run:
     runs-on: ${{ matrix.operating-system }}
     strategy:
+      fail-fast: false
       matrix:
         operating-system: [ubuntu-latest, windows-latest]
         php-versions: ['8.2', '8.3', '8.4', '8.5']
@@ -12,7 +13,33 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup PHP
+      - name: Setup extension cache environment
+        if: runner.os == 'Linux'
+        id: extcache
+        uses: shivammathur/cache-extensions@1.15.12
+        with:
+          php-version: ${{ matrix.php-versions }}
+          extensions: swoole
+          key: ext-cache-v1
+
+      - name: Cache extensions
+        if: runner.os == 'Linux'
+        uses: actions/cache@v4
+        with:
+          path: ${{ steps.extcache.outputs.dir }}
+          key: ${{ steps.extcache.outputs.key }}
+          restore-keys: ${{ steps.extcache.outputs.key }}
+
+      - name: Setup PHP (Linux)
+        if: runner.os == 'Linux'
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: ${{ matrix.php-versions }}
+          extensions: swoole
+          coverage: none
+
+      - name: Setup PHP (Windows)
+        if: runner.os == 'Windows'
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php-versions }}

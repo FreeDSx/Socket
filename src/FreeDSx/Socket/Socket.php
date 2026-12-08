@@ -73,6 +73,8 @@ class Socket
 
     protected readonly WriteTimeoutEnforcerInterface $writeTimeoutEnforcer;
 
+    private bool $skippedLastWait = false;
+
     /**
      * @param resource|null $resource
      */
@@ -222,6 +224,16 @@ class Socket
         $stream,
         ReadDeadline $deadline,
     ): void {
+        if (stream_get_meta_data($stream)['unread_bytes'] > 0) {
+            return;
+        }
+        if (!$this->skippedLastWait && self::selectReadable($stream, 0.0) > 0) {
+            $this->skippedLastWait = true;
+
+            return;
+        }
+        $this->skippedLastWait = false;
+
         while (true) {
             $ready = self::selectReadable(
                 $stream,
