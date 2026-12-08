@@ -11,7 +11,7 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
-namespace Tests\Unit\FreeDSx\Socket;
+namespace Tests\Support\FreeDSx\Socket;
 
 use FreeDSx\Asn1\Type\AbstractType;
 use FreeDSx\Socket\PduInterface;

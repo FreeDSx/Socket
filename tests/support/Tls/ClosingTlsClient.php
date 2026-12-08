@@ -11,7 +11,7 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
-namespace Tests\Integration\FreeDSx\Socket;
+namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
 

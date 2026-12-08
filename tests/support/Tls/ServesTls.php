@@ -11,11 +11,10 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
-namespace Tests\Integration\FreeDSx\Socket;
+namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\SocketServerOptions;
-use Tests\Unit\FreeDSx\Socket\GeneratesCertificates;
 
 trait ServesTls
 {

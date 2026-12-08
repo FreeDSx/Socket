@@ -16,7 +16,7 @@ namespace Tests\Unit\FreeDSx\Socket\Queue;
 use FreeDSx\Asn1\Type\IntegerType;
 use FreeDSx\Socket\Queue\Message;
 use PHPUnit\Framework\TestCase;
-use Tests\Unit\FreeDSx\Socket\Pdu;
+use Tests\Support\FreeDSx\Socket\Pdu;
 
 final class MessageTest extends TestCase
 {

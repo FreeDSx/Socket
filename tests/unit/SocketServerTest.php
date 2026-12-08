@@ -24,6 +24,11 @@ use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\HoldsDescriptorsPastSelect;
+use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Tls\GeneratesCertificates;
 use Throwable;
 
 final class SocketServerTest extends TestCase

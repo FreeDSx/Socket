@@ -21,7 +21,7 @@ use FreeDSx\Socket\Queue\Asn1MessageQueue;
 use FreeDSx\Socket\Socket;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
-use Tests\Unit\FreeDSx\Socket\Pdu;
+use Tests\Support\FreeDSx\Socket\Pdu;
 
 final class Asn1MessageQueueTest extends TestCase
 {
