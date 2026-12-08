@@ -14,51 +14,28 @@ declare(strict_types=1);
 namespace Tests\Integration\FreeDSx\Socket;
 
 use FreeDSx\Socket\Exception\ReadTimeoutException;
-use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\SocketServerOptions;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
-use Tests\Unit\FreeDSx\Socket\GeneratesCertificates;
 use Tests\Unit\FreeDSx\Socket\RunsInCoroutine;
 use Throwable;
 
 final class TlsReadTimeoutTest extends TestCase
 {
-    use GeneratesCertificates;
     use RunsInCoroutine;
-
-    private int $port = 0;
-
-    private string $certFile = '';
-
-    private string $keyFile = '';
+    use ServesTls;
 
     protected function setUp(): void
     {
-        if (!extension_loaded('openssl') || !extension_loaded('sockets')) {
-            self::markTestSkipped('The openssl and sockets extensions are required.');
+        if (!extension_loaded('sockets')) {
+            self::markTestSkipped('The sockets extension is required.');
         }
-        $this->port = self::freePort();
-        [$certificate, $key] = $this->generateCertificate();
-        $this->certFile = $this->tempFile();
-        $this->keyFile = $this->tempFile();
-        openssl_x509_export_to_file(
-            $certificate,
-            $this->certFile,
-        );
-        openssl_pkey_export_to_file(
-            $key,
-            $this->keyFile,
-        );
+        $this->prepareTls();
     }
 
     protected function tearDown(): void
     {
-        foreach ([$this->certFile, $this->keyFile] as $file) {
-            if ($file !== '') {
-                @unlink($file);
-            }
-        }
+        $this->removeTlsFiles();
     }
 
     public function test_a_partial_tls_record_does_not_hold_a_read_past_its_own_timeout(): void
@@ -108,15 +85,7 @@ final class TlsReadTimeoutTest extends TestCase
 
         try {
             // A short idle timeout keeps a read the stream timeout fails to bound from hanging the test.
-            $server = SocketServer::bindTcp(
-                '127.0.0.1',
-                $this->port,
-                (new SocketServerOptions())
-                    ->setUseSsl(true)
-                    ->setSslCert($this->certFile)
-                    ->setSslCertKey($this->keyFile)
-                    ->setIdleTimeout(5),
-            );
+            $server = $this->bindTlsServer((new SocketServerOptions())->setIdleTimeout(5));
             $client = PartialTlsRecordClient::start(
                 $this->port,
                 0.3,
@@ -136,42 +105,5 @@ final class TlsReadTimeoutTest extends TestCase
             $client?->stop();
             $server?->close();
         }
-    }
-
-    private function tempFile(): string
-    {
-        $file = tempnam(
-            sys_get_temp_dir(),
-            'freedsx_socket_',
-        );
-        if ($file === false) {
-            self::fail('Unable to create a temporary file.');
-        }
-
-        return $file;
-    }
-
-    private static function freePort(): int
-    {
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        if ($probe === false) {
-            self::fail('Unable to find a free port.');
-        }
-        $name = stream_socket_get_name(
-            $probe,
-            false,
-        );
-        fclose($probe);
-        if ($name === false) {
-            self::fail('Unable to read the free port.');
-        }
-
-        return (int) substr(
-            $name,
-            (int) strrpos(
-                $name,
-                ':',
-            ) + 1,
-        );
     }
 }

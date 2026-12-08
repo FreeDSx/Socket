@@ -15,11 +15,16 @@ namespace Tests\Unit\FreeDSx\Socket\Timeout;
 
 use FreeDSx\Socket\Exception\WriteTimeoutException;
 use FreeDSx\Socket\Timeout\BlockingSelectEnforcer;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
+use Tests\Unit\FreeDSx\Socket\BoundsRunawaySpins;
+use Tests\Unit\FreeDSx\Socket\HoldsDescriptorsPastSelect;
 use Tests\Unit\FreeDSx\Socket\RequiresNonWindows;
 
 final class BlockingSelectEnforcerTest extends TestCase
 {
+    use BoundsRunawaySpins;
+    use HoldsDescriptorsPastSelect;
     use RequiresNonWindows;
 
     private BlockingSelectEnforcer $subject;
@@ -101,6 +106,61 @@ final class BlockingSelectEnforcerTest extends TestCase
             self::markTestSkipped('The pcntl extension is required to interrupt the wait.');
         }
 
+        self::assertStringEndsWith(
+            'payload',
+            $this->sendAfterASignalDrainsTheSocket(),
+        );
+    }
+
+    #[RunInSeparateProcess]
+    public function test_it_throws_when_the_peer_stops_reading_past_what_select_can_watch(): void
+    {
+        $this->requireFillableSocket();
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+        [$local] = $this->createSocketPair();
+
+        $this->expectException(WriteTimeoutException::class);
+
+        try {
+            $this->subject->write(
+                $local,
+                str_repeat(
+                    'x',
+                    32 * 1024 * 1024,
+                ),
+                1,
+            );
+        } finally {
+            $this->releaseDescriptors($held);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    public function test_it_sends_all_data_past_what_select_can_watch_once_the_peer_reads(): void
+    {
+        $this->requireFillableSocket();
+        if (!function_exists('pcntl_async_signals')) {
+            self::markTestSkipped('The pcntl extension is required to interrupt the wait.');
+        }
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+
+        try {
+            self::assertStringEndsWith(
+                'payload',
+                $this->sendAfterASignalDrainsTheSocket(),
+            );
+        } finally {
+            $this->releaseDescriptors($held);
+        }
+    }
+
+    /**
+     * Sends a payload into a full socket that a signal handler drains a second later, returning what the peer got.
+     */
+    private function sendAfterASignalDrainsTheSocket(): string
+    {
         [$local, $remote] = $this->createSocketPair();
         $this->fillSocket($local);
 
@@ -135,10 +195,7 @@ final class BlockingSelectEnforcerTest extends TestCase
             $drained .= $chunk;
         }
 
-        self::assertStringEndsWith(
-            'payload',
-            $drained,
-        );
+        return $drained;
     }
 
     /**

@@ -21,6 +21,7 @@ use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\Tls\Certificate;
 use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine;
 use Throwable;
@@ -30,6 +31,8 @@ final class SocketTest extends TestCase
     use RequiresNonWindows;
     use RequiresUnixTransport;
     use GeneratesCertificates;
+    use HoldsDescriptorsPastSelect;
+    use BoundsRunawaySpins;
     use RunsInCoroutine;
 
     /**
@@ -326,6 +329,117 @@ final class SocketTest extends TestCase
             'woke',
             $data,
         );
+    }
+
+    #[RunInSeparateProcess]
+    public function test_a_blocking_read_returns_bytes_waiting_on_a_descriptor_past_what_select_can_watch(): void
+    {
+        $this->requireNonWindows('Windows select has no descriptor number limit.');
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+        [$local, $remote] = $this->createSocketPair();
+        fwrite(
+            $remote,
+            'data',
+        );
+
+        try {
+            self::assertSame(
+                'data',
+                (new Socket(
+                    $local,
+                    (new SocketOptions())->setTimeoutRead(2),
+                ))->read(),
+            );
+        } finally {
+            $this->releaseDescriptors($held);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    public function test_a_read_past_what_select_can_watch_waits_without_a_deadline_while_signals_run(): void
+    {
+        $this->requireNonWindows('Windows select has no descriptor number limit.');
+        if (!function_exists('pcntl_async_signals')) {
+            self::markTestSkipped('The pcntl extension is required to deliver a signal mid-read.');
+        }
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+        [$local, $remote] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setTimeoutRead(0),
+        );
+        pcntl_async_signals(true);
+        pcntl_signal(
+            SIGALRM,
+            static function () use ($remote): void {
+                fwrite(
+                    $remote,
+                    'woke',
+                );
+            },
+        );
+        pcntl_alarm(1);
+
+        try {
+            $data = $subject->read();
+        } finally {
+            pcntl_alarm(0);
+            pcntl_signal(
+                SIGALRM,
+                SIG_DFL,
+            );
+            $this->releaseDescriptors($held);
+        }
+
+        self::assertSame(
+            'woke',
+            $data,
+        );
+    }
+
+    #[RunInSeparateProcess]
+    public function test_a_read_past_what_select_can_watch_throws_when_its_timeout_passes(): void
+    {
+        $this->requireNonWindows('Windows select has no descriptor number limit.');
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+        [$local] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setTimeoutRead(5),
+        );
+
+        $this->expectException(ReadTimeoutException::class);
+
+        try {
+            $subject->read(
+                true,
+                0.2,
+            );
+        } finally {
+            $this->releaseDescriptors($held);
+        }
+    }
+
+    #[RunInSeparateProcess]
+    public function test_a_read_past_what_select_can_watch_returns_false_when_the_peer_has_closed(): void
+    {
+        $this->requireNonWindows('Windows select has no descriptor number limit.');
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+        [$local, $remote] = $this->createSocketPair();
+        fclose($remote);
+
+        try {
+            self::assertFalse((new Socket(
+                $local,
+                (new SocketOptions())->setTimeoutRead(2),
+            ))->read());
+        } finally {
+            $this->releaseDescriptors($held);
+        }
     }
 
     public function test_it_should_not_throw_an_idle_timeout_on_a_non_blocking_read(): void

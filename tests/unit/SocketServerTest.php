@@ -29,6 +29,7 @@ use Throwable;
 final class SocketServerTest extends TestCase
 {
     use GeneratesCertificates;
+    use HoldsDescriptorsPastSelect;
     use RequiresNonWindows;
     use RequiresUnixTransport;
     use RunsInCoroutine;
@@ -280,17 +281,7 @@ final class SocketServerTest extends TestCase
     public function test_it_should_accept_on_a_listener_past_what_select_can_watch(): void
     {
         $this->requireNonWindows('Windows select has no descriptor number limit.');
-        $held = [];
-        while (count($held) < 1100) {
-            $handle = @fopen(
-                '/dev/null',
-                'r',
-            );
-            if ($handle === false) {
-                self::markTestSkipped('Not enough descriptors to pass what select can watch.');
-            }
-            $held[] = $handle;
-        }
+        $held = $this->holdDescriptorsPastSelect();
         $server = $this->bindTcpServer();
         $this->subject = $server;
         $clients = $this->connectClients(1);
@@ -299,7 +290,7 @@ final class SocketServerTest extends TestCase
             self::assertNotNull($server->accept(1.0));
         } finally {
             $this->closeClients($clients);
-            $this->closeClients($held);
+            $this->releaseDescriptors($held);
         }
     }
 
