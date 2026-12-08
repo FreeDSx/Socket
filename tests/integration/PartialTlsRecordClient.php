@@ -20,7 +20,7 @@ use RuntimeException;
  */
 final class PartialTlsRecordClient
 {
-    private const AUTOLOADER = __DIR__ . '/../../vendor/autoload.php';
+    use StartsClientProcess;
 
     /**
      * A record header that announces more bytes than ever follow it.
@@ -44,28 +44,13 @@ final class PartialTlsRecordClient
         int $port,
         float $delay,
     ): self {
-        $pipes = [];
-        $process = proc_open(
+        [$process, $pipes] = self::startProcess(
             [
-                PHP_BINARY,
-                '-r',
-                sprintf(
-                    'require %s; %s::run(%d, %F);',
-                    var_export(
-                        self::AUTOLOADER,
-                        true,
-                    ),
-                    self::class,
-                    $port,
-                    $delay,
-                ),
+                $port,
+                $delay,
             ],
             [0 => ['pipe', 'r']],
-            $pipes,
         );
-        if (!is_resource($process) || !isset($pipes[0])) {
-            throw new RuntimeException('Unable to start the client.');
-        }
 
         return new self(
             $process,
@@ -74,7 +59,7 @@ final class PartialTlsRecordClient
     }
 
     /**
-     * Closing the input ends the client, which holds its connection open until then.
+     * Ends the client by closing the input it holds its connection open on.
      */
     public function stop(): void
     {

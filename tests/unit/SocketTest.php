@@ -23,7 +23,6 @@ use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use Swoole\Coroutine;
 use Throwable;
 
 final class SocketTest extends TestCase
@@ -33,6 +32,7 @@ final class SocketTest extends TestCase
     use GeneratesCertificates;
     use HoldsDescriptorsPastSelect;
     use BoundsRunawaySpins;
+    use ReadiesAnotherCoroutine;
     use RunsInCoroutine;
 
     /**
@@ -259,6 +259,40 @@ final class SocketTest extends TestCase
         self::assertSame('0123', $subject->read());
         self::assertSame('4567', $subject->read());
         self::assertSame('89', $subject->read());
+    }
+
+    public function test_a_read_of_bytes_php_already_holds_takes_nothing_more_from_the_socket(): void
+    {
+        [$local, $remote] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())
+                ->setTimeoutRead(2)
+                ->setBufferSize(5000),
+        );
+        fwrite(
+            $remote,
+            str_repeat(
+                'a',
+                6000,
+            ),
+        );
+        $subject->read();
+        fwrite(
+            $remote,
+            str_repeat(
+                'b',
+                4000,
+            ),
+        );
+
+        self::assertSame(
+            str_repeat(
+                'a',
+                1000,
+            ),
+            $subject->read(),
+        );
     }
 
     public function test_it_should_return_false_on_a_non_blocking_read_when_no_data_is_available(): void
@@ -867,37 +901,6 @@ final class SocketTest extends TestCase
     }
 
     /**
-     * @return array{0: resource, 1: resource}
-     */
-    private function createTcpPair(): array
-    {
-        $server = stream_socket_server('tcp://127.0.0.1:0');
-        if ($server === false) {
-            self::fail('Failed to create a tcp server.');
-        }
-        $name = stream_socket_get_name(
-            $server,
-            false,
-        );
-        if ($name === false) {
-            self::fail('Failed to read the tcp server address.');
-        }
-        $client = stream_socket_client('tcp://' . $name);
-        if ($client === false) {
-            fclose($server);
-            self::fail('Failed to connect a tcp client.');
-        }
-        $accepted = stream_socket_accept($server);
-        fclose($server);
-        if ($accepted === false) {
-            fclose($client);
-            self::fail('Failed to accept a tcp client.');
-        }
-
-        return [$accepted, $client];
-    }
-
-    /**
      * Reads in a row the given number of times, with another coroutine made ready on its own socket before the last.
      *
      * @return array{0: string|false, 1: bool} What the last read returned and whether the other coroutine ran first.
@@ -907,14 +910,12 @@ final class SocketTest extends TestCase
         int $readsPerSend = 1,
     ): array {
         [$local, $remote] = $this->createTcpPair();
-        [$otherLocal, $otherRemote] = $this->createTcpPair();
         $subject = new Socket(
             $local,
             (new SocketOptions())
                 ->setTimeoutRead(2)
                 ->setBufferSize(4),
         );
-        $otherStarted = false;
 
         try {
             for ($i = 0; $i < $reads - 1; $i++) {
@@ -928,25 +929,7 @@ final class SocketTest extends TestCase
                 $subject->read();
             }
             $otherRan = false;
-            $otherStarted = true;
-            Coroutine::create(static function () use ($otherLocal, $otherRemote, &$otherRan): void {
-                stream_set_timeout(
-                    $otherLocal,
-                    2,
-                );
-                fread(
-                    $otherLocal,
-                    1,
-                );
-                $otherRan = true;
-                fclose($otherLocal);
-                fclose($otherRemote);
-            });
-            self::sendAndAwait(
-                $otherRemote,
-                $otherLocal,
-                1,
-            );
+            $this->readyAnotherCoroutine($otherRan);
             self::sendAndAwait(
                 $remote,
                 $local,
@@ -960,10 +943,6 @@ final class SocketTest extends TestCase
         } finally {
             fclose($local);
             fclose($remote);
-            if (!$otherStarted) {
-                fclose($otherLocal);
-                fclose($otherRemote);
-            }
         }
     }
 
@@ -985,21 +964,7 @@ final class SocketTest extends TestCase
                 $reads,
             ),
         );
-        $deadline = microtime(true) + 2.0;
-        do {
-            $read = [$visibleAt];
-            $write = [];
-            $except = [];
-            $ready = stream_select(
-                $read,
-                $write,
-                $except,
-                0,
-            );
-        } while ($ready !== 1 && microtime(true) < $deadline);
-        if ($ready !== 1) {
-            self::fail('The bytes sent never became readable.');
-        }
+        self::awaitReadableWithoutYielding($visibleAt);
     }
 
     private function createUnixServer(): string

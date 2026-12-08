@@ -1,0 +1,128 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * This file is part of the FreeDSx Socket package.
+ *
+ * (c) Chad Sikorra <Chad.Sikorra@gmail.com>
+ *
+ * For the full copyright and license information, please view the LICENSE
+ * file that was distributed with this source code.
+ */
+
+namespace Tests\Integration\FreeDSx\Socket;
+
+use FreeDSx\Socket\SocketServerOptions;
+use PHPUnit\Framework\TestCase;
+use RuntimeException;
+use Tests\Unit\FreeDSx\Socket\ReadiesAnotherCoroutine;
+use Tests\Unit\FreeDSx\Socket\RunsInCoroutine;
+use Throwable;
+
+final class TlsReadTest extends TestCase
+{
+    use ReadiesAnotherCoroutine;
+    use RunsInCoroutine;
+    use ServesTls;
+
+    private const RECORD_SIZE = 8192;
+
+    private const SMALLER_BUFFER_SIZE = 5000;
+
+    protected function setUp(): void
+    {
+        $this->prepareTls();
+    }
+
+    protected function tearDown(): void
+    {
+        $this->removeTlsFiles();
+    }
+
+    public function test_a_tls_read_of_bytes_php_already_holds_takes_nothing_more_from_the_socket(): void
+    {
+        $server = $this->bindServerForDeferredTls((new SocketServerOptions())
+            ->setBufferSize(self::SMALLER_BUFFER_SIZE)
+            ->setIdleTimeout(5));
+        $client = RecordSendingTlsClient::start(
+            $this->port,
+            2,
+            self::RECORD_SIZE,
+        );
+
+        try {
+            $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+            $connection->encrypt(true);
+            $client->awaitSent();
+            $connection->read();
+
+            self::assertSame(
+                str_repeat(
+                    'x',
+                    self::RECORD_SIZE - self::SMALLER_BUFFER_SIZE,
+                ),
+                $connection->read(),
+            );
+        } finally {
+            $client->stop();
+            $server->close();
+        }
+    }
+
+    public function test_the_second_tls_read_in_a_row_that_does_not_wait_gives_other_coroutines_a_turn(): void
+    {
+        if (!extension_loaded('swoole')) {
+            self::markTestSkipped('The swoole extension is required.');
+        }
+        $outcome = null;
+        $caught = null;
+
+        $this->runInCoroutine(function () use (&$outcome, &$caught): void {
+            $server = null;
+            $client = null;
+
+            try {
+                $server = $this->bindServerForDeferredTls((new SocketServerOptions())
+                    ->setSslCapturePeerCert(false)
+                    ->setIdleTimeout(5));
+                $client = RecordSendingTlsClient::start(
+                    $this->port,
+                    3,
+                    self::RECORD_SIZE,
+                );
+                $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+                $connection->encrypt(true);
+                $client->awaitSent();
+
+                $connection->read();
+                $first = false;
+                $this->readyAnotherCoroutine($first);
+                $connection->read();
+                $firstRanDuringTheSecondRead = $first;
+                $second = false;
+                $this->readyAnotherCoroutine($second);
+                $connection->read();
+
+                $outcome = [
+                    $firstRanDuringTheSecondRead,
+                    $second,
+                ];
+            } catch (Throwable $e) {
+                $caught = $e;
+            } finally {
+                $client?->stop();
+                $server?->close();
+            }
+        });
+
+        self::assertNull($caught);
+        self::assertSame(
+            [
+                true,
+                false,
+            ],
+            $outcome,
+        );
+    }
+}

@@ -20,7 +20,7 @@ use RuntimeException;
  */
 final class ClosingTlsClient
 {
-    private const AUTOLOADER = __DIR__ . '/../../vendor/autoload.php';
+    use StartsClientProcess;
 
     /**
      * @param resource $process
@@ -37,30 +37,13 @@ final class ClosingTlsClient
      */
     public static function start(int $port): self
     {
-        $pipes = [];
-        $process = proc_open(
-            [
-                PHP_BINARY,
-                '-r',
-                sprintf(
-                    'require %s; %s::run(%d);',
-                    var_export(
-                        self::AUTOLOADER,
-                        true,
-                    ),
-                    self::class,
-                    $port,
-                ),
-            ],
+        [$process, $pipes] = self::startProcess(
+            [$port],
             [
                 1 => ['pipe', 'w'],
                 2 => ['pipe', 'w'],
             ],
-            $pipes,
         );
-        if (!is_resource($process)) {
-            throw new RuntimeException('Unable to start the client.');
-        }
 
         return new self(
             $process,
