@@ -67,6 +67,11 @@ class Socket
      */
     protected const MAX_WAIT_SECONDS = 86_400.0;
 
+    /**
+     * The longest one select waits for a read, which bounds how late a signal handler queued just before it runs.
+     */
+    private const READ_WAIT_SECONDS = 1.0;
+
     protected bool $isEncrypted = false;
 
     protected ?SocketAddress $peerAddress = null;
@@ -327,15 +332,12 @@ class Socket
         ReadDeadline $deadline,
     ): bool {
         while (true) {
-            $remaining = $deadline->remaining();
             $ready = self::selectReadable(
                 $stream,
-                $remaining === null
-                    ? null
-                    : min(
-                        $remaining,
-                        self::MAX_WAIT_SECONDS,
-                    ),
+                min(
+                    $deadline->remaining() ?? self::READ_WAIT_SECONDS,
+                    self::READ_WAIT_SECONDS,
+                ),
             );
             if ($ready === false && is_resource($stream)) {
                 $ready = self::selectReadable(
