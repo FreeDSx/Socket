@@ -92,14 +92,12 @@ final class Asn1MessageQueueTest extends TestCase
 
     public function test_it_should_not_peek_the_socket_after_decoding_a_complete_message(): void
     {
-        $this->socket->method('read')->willReturnCallback(
-            static function (bool $block = true): string {
-                if (!$block) {
-                    self::fail('socket->read(false) should not be called after decoding a complete message.');
-                }
-                return 'foo';
-            },
-        );
+        $this->socket
+            ->method('read')
+            ->willReturn('foo');
+        $this->socket
+            ->expects(self::never())
+            ->method('readAvailable');
         $this->encoder
             ->expects(self::atLeastOnce())
             ->method('decode')

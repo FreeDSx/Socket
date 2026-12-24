@@ -16,6 +16,8 @@ namespace Tests\Unit\FreeDSx\Socket;
 use ErrorException;
 use FreeDSx\Socket\Exception\AcceptException;
 use FreeDSx\Socket\Exception\ConnectionException;
+use FreeDSx\Socket\Io\BlockingIo;
+use FreeDSx\Socket\Io\IoInterface;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\SocketServer;
@@ -205,6 +207,72 @@ final class SocketServerTest extends TestCase
         } finally {
             $client->close();
         }
+    }
+
+    public function test_it_should_share_its_io_with_an_accepted_client(): void
+    {
+        $io = new BlockingIo();
+        $this->subject = SocketServer::bindTcp(
+            '127.0.0.1',
+            $this->port,
+            (new SocketServerOptions())->setIo($io),
+        );
+        $client = Socket::tcp(
+            '127.0.0.1',
+            (new SocketOptions())->setPort($this->port),
+        );
+
+        try {
+            self::assertSame(
+                $io,
+                $this->subject->accept(1.0)?->getOptions()->getIo(),
+            );
+        } finally {
+            $client->close();
+        }
+    }
+
+    public function test_it_should_accept_through_the_configured_io(): void
+    {
+        $io = $this->createMock(IoInterface::class);
+        $io->expects(self::once())
+            ->method('prepareListener');
+        $io->expects(self::once())
+            ->method('accept')
+            ->with(
+                self::anything(),
+                2.5,
+            )
+            ->willReturn(null);
+        $this->subject = SocketServer::bindTcp(
+            '127.0.0.1',
+            $this->port,
+            (new SocketServerOptions())->setIo($io),
+        );
+
+        self::assertNull($this->subject->accept(2.5));
+    }
+
+    public function test_close_without_shutdown_closes_only_its_own_descriptor(): void
+    {
+        $listener = null;
+        $io = $this->createMock(IoInterface::class);
+        $io->method('prepareListener')
+            ->willReturnCallback(static function ($stream) use (&$listener): void {
+                $listener = $stream;
+            });
+        $subject = SocketServer::bindTcp(
+            '127.0.0.1',
+            $this->port,
+            (new SocketServerOptions())->setIo($io),
+        );
+
+        $subject->close(shutdown: false);
+
+        self::assertSame(
+            'resource (closed)',
+            gettype($listener),
+        );
     }
 
     public function test_it_should_wait_out_the_timeout_when_no_client_arrives(): void

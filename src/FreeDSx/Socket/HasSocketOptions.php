@@ -13,8 +13,8 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket;
 
-use FreeDSx\Socket\Timeout\BlockingSelectEnforcer;
-use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
+use FreeDSx\Socket\Io\BlockingIo;
+use FreeDSx\Socket\Io\IoInterface;
 use InvalidArgumentException;
 
 /**
@@ -22,7 +22,7 @@ use InvalidArgumentException;
  */
 trait HasSocketOptions
 {
-    private ?WriteTimeoutEnforcerInterface $writeTimeoutEnforcer = null;
+    private ?IoInterface $io = null;
 
     private Transport $transport = Transport::Tcp;
 
@@ -295,16 +295,19 @@ trait HasSocketOptions
         return $this->timeoutWrite;
     }
 
-    public function setWriteTimeoutEnforcer(WriteTimeoutEnforcerInterface $enforcer): self
+    /**
+     * How connections are opened and waited on, which clients accepted by a server share with it.
+     */
+    public function setIo(IoInterface $io): self
     {
-        $this->writeTimeoutEnforcer = $enforcer;
+        $this->io = $io;
 
         return $this;
     }
 
-    public function getWriteTimeoutEnforcer(): WriteTimeoutEnforcerInterface
+    public function getIo(): IoInterface
     {
-        return $this->writeTimeoutEnforcer ??= new BlockingSelectEnforcer();
+        return $this->io ??= new BlockingIo();
     }
 
     public function setBufferSize(int $bufferSize): self

@@ -95,10 +95,7 @@ final class TlsReadTimeoutTest extends TestCase
             $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
 
             $start = microtime(true);
-            $connection->read(
-                true,
-                1.0,
-            );
+            $connection->read(1.0);
 
             return [null, microtime(true) - $start];
         } catch (Throwable $e) {

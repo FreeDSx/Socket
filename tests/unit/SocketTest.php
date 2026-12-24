@@ -16,6 +16,9 @@ namespace Tests\Unit\FreeDSx\Socket;
 use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
+use FreeDSx\Socket\Io\BlockingIo;
+use FreeDSx\Socket\Io\ConnectionIoInterface;
+use FreeDSx\Socket\Io\IoInterface;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\Tls\Certificate;
@@ -302,12 +305,104 @@ final class SocketTest extends TestCase
         );
     }
 
-    public function test_it_should_return_false_on_a_non_blocking_read_when_no_data_is_available(): void
+    public function test_it_should_take_nothing_when_no_data_is_available(): void
     {
         [$local] = $this->createSocketPair();
         $subject = new Socket($local);
 
-        self::assertFalse($subject->read(false));
+        self::assertSame(
+            '',
+            $subject->readAvailable(),
+        );
+    }
+
+    public function test_it_should_take_the_data_that_is_available(): void
+    {
+        [$local, $remote] = $this->createSocketPair();
+        fwrite(
+            $remote,
+            'data',
+        );
+        self::awaitReadableWithoutYielding($local);
+        $subject = new Socket($local);
+
+        self::assertSame(
+            'data',
+            $subject->readAvailable(),
+        );
+    }
+
+    public function test_it_should_connect_read_and_write_through_the_configured_io(): void
+    {
+        [$local] = $this->createSocketPair();
+        $connection = $this->createMock(ConnectionIoInterface::class);
+        $io = $this->createMock(IoInterface::class);
+        $options = (new SocketOptions())->setIo($io);
+
+        $io->expects(self::once())
+            ->method('connect')
+            ->with(
+                'example.com',
+                $options,
+            )
+            ->willReturn($local);
+        $io->expects(self::once())
+            ->method('attach')
+            ->with(
+                $local,
+                $options,
+            )
+            ->willReturn($connection);
+        $connection
+            ->method('read')
+            ->with(1.5)
+            ->willReturn('received');
+        $connection
+            ->expects(self::once())
+            ->method('write')
+            ->with('sent');
+
+        $subject = Socket::tcp(
+            'example.com',
+            $options,
+        );
+        $subject->write('sent');
+
+        self::assertSame(
+            'received',
+            $subject->read(1.5),
+        );
+    }
+
+    public function test_it_should_apply_the_read_timeout_to_the_stream_it_adopts(): void
+    {
+        [$local] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setTimeoutRead(1),
+        );
+
+        $start = microtime(true);
+        fread(
+            $local,
+            1,
+        );
+
+        self::assertTrue($subject->isConnected());
+        self::assertLessThan(
+            5.0,
+            microtime(true) - $start,
+        );
+    }
+
+    public function test_close_without_shutdown_closes_only_its_own_descriptor(): void
+    {
+        [$local] = $this->createSocketPair();
+        $subject = new Socket($local);
+
+        $subject->close(shutdown: false);
+
+        self::assertFalse(is_resource($local));
     }
 
     public function test_it_should_return_false_on_a_blocking_read_when_the_peer_has_closed(): void
@@ -455,10 +550,7 @@ final class SocketTest extends TestCase
         $this->expectException(ReadTimeoutException::class);
 
         try {
-            $subject->read(
-                true,
-                0.2,
-            );
+            $subject->read(0.2);
         } finally {
             $this->releaseDescriptors($held);
         }
@@ -483,23 +575,12 @@ final class SocketTest extends TestCase
         }
     }
 
-    public function test_it_should_not_throw_an_idle_timeout_on_a_non_blocking_read(): void
-    {
-        [$local] = $this->createSocketPair();
-        $subject = new Socket(
-            $local,
-            (new SocketOptions())->setTimeoutRead(1),
-        );
-
-        self::assertFalse($subject->read(false));
-    }
-
-    public function test_it_should_leave_the_socket_in_blocking_mode_after_a_non_blocking_read(): void
+    public function test_it_should_leave_the_socket_in_blocking_mode_after_taking_what_is_available(): void
     {
         [$local] = $this->createSocketPair();
         $subject = new Socket($local);
 
-        $subject->read(false);
+        $subject->readAvailable();
 
         self::assertTrue(stream_get_meta_data($local)['blocked']);
     }
@@ -514,10 +595,7 @@ final class SocketTest extends TestCase
 
         $this->expectException(ReadTimeoutException::class);
 
-        $subject->read(
-            true,
-            0.2,
-        );
+        $subject->read(0.2);
     }
 
     public function test_a_blocking_read_throws_an_idle_timeout_when_the_read_timeout_passes_first(): void
@@ -530,10 +608,7 @@ final class SocketTest extends TestCase
 
         $this->expectException(IdleTimeoutException::class);
 
-        $subject->read(
-            true,
-            5.0,
-        );
+        $subject->read(5.0);
     }
 
     public function test_a_blocking_read_returns_data_that_arrives_within_its_own_timeout(): void
@@ -550,10 +625,7 @@ final class SocketTest extends TestCase
 
         self::assertSame(
             'data',
-            $subject->read(
-                true,
-                1.0,
-            ),
+            $subject->read(1.0),
         );
     }
 
@@ -584,10 +656,7 @@ final class SocketTest extends TestCase
 
         self::assertSame(
             'data',
-            $subject->read(
-                true,
-                $timeout,
-            ),
+            $subject->read($timeout),
         );
     }
 
@@ -603,10 +672,7 @@ final class SocketTest extends TestCase
 
         $this->expectException(ReadTimeoutException::class);
 
-        $subject->read(
-            true,
-            $timeout,
-        );
+        $subject->read($timeout);
     }
 
     public function test_a_blocking_read_with_its_own_timeout_returns_false_when_the_peer_has_closed(): void
@@ -618,10 +684,7 @@ final class SocketTest extends TestCase
             (new SocketOptions())->setTimeoutRead(5),
         );
 
-        self::assertFalse($subject->read(
-            true,
-            1.0,
-        ));
+        self::assertFalse($subject->read(1.0));
     }
 
     public function test_a_blocking_read_with_its_own_timeout_puts_back_the_read_timeout_of_the_stream(): void
@@ -635,10 +698,7 @@ final class SocketTest extends TestCase
             $local,
             (new SocketOptions())->setTimeoutRead(1),
         );
-        $subject->read(
-            true,
-            0.5,
-        );
+        $subject->read(0.5);
 
         $start = microtime(true);
         fread(
@@ -650,17 +710,6 @@ final class SocketTest extends TestCase
             0.9,
             microtime(true) - $start,
         );
-    }
-
-    public function test_a_non_blocking_read_ignores_a_timeout_given_for_it(): void
-    {
-        [$local] = $this->createSocketPair();
-        $subject = new Socket($local);
-
-        self::assertFalse($subject->read(
-            false,
-            0.0,
-        ));
     }
 
     public function test_a_blocking_read_in_a_coroutine_throws_a_read_timeout_when_its_own_timeout_passes_first(): void
@@ -676,10 +725,7 @@ final class SocketTest extends TestCase
             );
 
             try {
-                $subject->read(
-                    true,
-                    0.2,
-                );
+                $subject->read(0.2);
             } catch (Throwable $e) {
                 $caught = $e;
             } finally {
@@ -712,10 +758,7 @@ final class SocketTest extends TestCase
             );
 
             try {
-                $subject->read(
-                    true,
-                    0.5,
-                );
+                $subject->read(0.5);
                 $start = microtime(true);
                 fread(
                     $local,
@@ -783,6 +826,34 @@ final class SocketTest extends TestCase
             ],
             $outcome,
         );
+    }
+
+    public function test_a_read_on_one_socket_does_not_count_towards_the_turn_of_another_sharing_its_io(): void
+    {
+        $this->requireSwoole();
+        $otherRan = null;
+        $caught = null;
+
+        $this->runInCoroutine(function () use (&$otherRan, &$caught): void {
+            $options = (new SocketOptions())
+                ->setTimeoutRead(2)
+                ->setIo(new BlockingIo());
+
+            try {
+                $first = $this->socketWithAByteWaiting($options);
+                $second = $this->socketWithAByteWaiting($options);
+                $ran = false;
+                $this->readyAnotherCoroutine($ran);
+                $first->read();
+                $second->read();
+                $otherRan = $ran;
+            } catch (Throwable $e) {
+                $caught = $e;
+            }
+        });
+
+        self::assertNull($caught);
+        self::assertFalse($otherRan);
     }
 
     public function test_coroutine_read_after_reads_from_the_stream_buffer_lets_other_ready_coroutines_run_first(): void
@@ -951,6 +1022,21 @@ final class SocketTest extends TestCase
             fclose($local);
             fclose($remote);
         }
+    }
+
+    private function socketWithAByteWaiting(SocketOptions $options): Socket
+    {
+        [$local, $remote] = $this->createTcpPair();
+        fwrite(
+            $remote,
+            'x',
+        );
+        self::awaitReadableWithoutYielding($local);
+
+        return new Socket(
+            $local,
+            $options,
+        );
     }
 
     /**

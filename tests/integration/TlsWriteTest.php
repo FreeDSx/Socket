@@ -21,12 +21,15 @@ use RuntimeException;
 use Tests\Support\FreeDSx\Socket\BoundsRunawaySpins;
 use Tests\Support\FreeDSx\Socket\Tls\ClosingTlsClient;
 use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
+use Tests\Support\FreeDSx\Socket\Tls\SlowReadingTlsClient;
 use Throwable;
 
 final class TlsWriteTest extends TestCase
 {
     use BoundsRunawaySpins;
     use ServesTls;
+
+    private const LARGE_WRITE = 8 * 1024 * 1024;
 
     protected function setUp(): void
     {
@@ -54,7 +57,7 @@ final class TlsWriteTest extends TestCase
             $start = microtime(true);
             $connection->write(str_repeat(
                 'x',
-                8 * 1024 * 1024,
+                self::LARGE_WRITE,
             ));
         } catch (Throwable $e) {
             $caught = $e;
@@ -71,5 +74,57 @@ final class TlsWriteTest extends TestCase
             2.0,
             $elapsed,
         );
+    }
+
+    public function test_an_untimed_write_right_after_the_handshake_sends_everything_to_a_slow_reader(): void
+    {
+        $server = $this->bindServerForDeferredTls(new SocketServerOptions());
+        $client = SlowReadingTlsClient::start(
+            $this->port,
+            0.5,
+        );
+
+        try {
+            $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+            $connection->encrypt(true);
+            $connection->write(str_repeat(
+                'x',
+                self::LARGE_WRITE,
+            ));
+            $connection->close();
+        } finally {
+            $server->close();
+        }
+
+        self::assertSame(
+            self::LARGE_WRITE,
+            $client->awaitBytesRead(),
+        );
+    }
+
+    public function test_a_connection_is_encrypted_once_its_handshake_completes(): void
+    {
+        $server = $this->bindServerForDeferredTls(new SocketServerOptions());
+        $client = ClosingTlsClient::start($this->port);
+
+        try {
+            $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+            $before = $connection->isEncrypted();
+            $connection->encrypt(true);
+
+            self::assertSame(
+                [
+                    false,
+                    true,
+                ],
+                [
+                    $before,
+                    $connection->isEncrypted(),
+                ],
+            );
+        } finally {
+            $client->awaitExit();
+            $server->close();
+        }
     }
 }

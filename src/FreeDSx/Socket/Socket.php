@@ -16,64 +16,23 @@ namespace FreeDSx\Socket;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
-use FreeDSx\Socket\Timeout\PollBackoff;
-use FreeDSx\Socket\Timeout\ReadDeadline;
-use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
+use FreeDSx\Socket\Io\ConnectionIoInterface;
 use FreeDSx\Socket\Tls\Certificate;
 use OpenSSLCertificate;
 
-use function error_get_last;
-use function fclose;
-use function feof;
-use function fmod;
-use function fread;
-use function fwrite;
 use function is_array;
-use function is_resource;
 use function is_string;
-use function max;
-use function min;
-use function sprintf;
 use function stream_context_create;
 use function stream_context_get_options;
-use function stream_get_meta_data;
-use function stream_set_blocking;
-use function stream_set_timeout;
-use function stream_socket_client;
-use function stream_socket_enable_crypto;
 use function stream_socket_get_name;
-use function stream_socket_shutdown;
 
 /**
  * Represents a generic socket.
- *
- * Functions that wait are left unimported, since the JIT can bind an imported one before something else may hook it (such as Swoole).
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
 class Socket
 {
-    private const MICROSECONDS_PER_SECOND = 1_000_000;
-
-    private const MINIMUM_STREAM_TIMEOUT = 0.001;
-
-    /**
-     * The longest a read waits on its own socket to give other work a turn, in microseconds.
-     */
-    private const GIVE_WAY_MICROSECONDS = 1_000;
-
-    /**
-     * The longest wait select accepts on every platform, in seconds.
-     */
-    protected const MAX_WAIT_SECONDS = 86_400.0;
-
-    /**
-     * The longest one select waits for a read, which bounds how late a signal handler queued just before it runs.
-     */
-    private const READ_WAIT_SECONDS = 1.0;
-
-    protected bool $isEncrypted = false;
-
     protected ?SocketAddress $peerAddress = null;
 
     /**
@@ -86,13 +45,7 @@ class Socket
      */
     protected $context;
 
-    protected string $errorMessage = '';
-
-    protected int $errorNumber = 0;
-
-    protected readonly WriteTimeoutEnforcerInterface $writeTimeoutEnforcer;
-
-    private bool $skippedLastWait = false;
+    private ?ConnectionIoInterface $connection = null;
 
     /**
      * @param resource|null $resource
@@ -100,390 +53,35 @@ class Socket
     public function __construct(
         $resource = null,
         protected readonly SocketOptionsInterface $options = new SocketOptions(),
-        ?WriteTimeoutEnforcerInterface $writeTimeoutEnforcer = null,
     ) {
-        $this->socket = $resource;
-        $this->writeTimeoutEnforcer = $writeTimeoutEnforcer ?? $this->options->getWriteTimeoutEnforcer();
-        if ($this->socket !== null) {
-            $this->isEncrypted = $this->options->isUseSsl();
-            $this->peerAddress = $this->peerAddressOf($this->socket);
-            $this->setStreamOpts();
+        if ($resource !== null) {
+            $this->attach($resource);
         }
     }
 
     /**
-     * @param float|null $timeout The most seconds a blocking read may take when shorter than the read timeout.
-     * @throws IdleTimeoutException when a blocking read makes no progress within the configured read timeout.
-     * @throws ReadTimeoutException when a blocking read does not complete within the timeout given for it.
-     */
-    public function read(
-        bool $block = true,
-        ?float $timeout = null,
-    ): string|false {
-        $stream = $this->getStream();
-        if (!$block) {
-            $data = $this->readWithoutBlocking($stream);
-
-            return $data === ''
-                ? false
-                : $data;
-        }
-
-        $taken = $this->takeWithoutWaiting($stream);
-        if ($taken !== '') {
-            return $taken;
-        }
-
-        return $this->readBlocking(
-            $stream,
-            ReadDeadline::start(
-                $this->options->getTimeoutRead(),
-                $timeout,
-            ),
-        );
-    }
-
-    /**
-     * Takes bytes that are already here, or an empty string when the read has to wait for more.
+     * Waits for bytes, returning false once the peer has closed.
      *
-     * @param resource $stream
+     * @param float|null $timeout The most seconds the read may take when shorter than the read timeout.
+     * @throws IdleTimeoutException when the read makes no progress within the configured read timeout.
+     * @throws ReadTimeoutException when the read does not complete within the timeout given for it.
      */
-    private function takeWithoutWaiting($stream): string
+    public function read(?float $timeout = null): string|false
     {
-        $held = stream_get_meta_data($stream)['unread_bytes'];
-        if ($held > 0) {
-            return $this->readWithoutBlocking(
-                $stream,
-                min(
-                    $held,
-                    $this->options->getBufferSize(),
-                ),
-            );
-        }
-        if (!$this->isEncrypted) {
-            return '';
-        }
-
-        // Select cannot see bytes TLS has already decrypted.
-        $taken = $this->readWithoutBlocking($stream);
-        if ($taken !== '') {
-            $this->giveWayOnTheSecondReadWithoutWaiting($stream);
-        }
-
-        return $taken;
+        return $this->getConnection()->read($timeout);
     }
 
     /**
-     * Gives other work a turn on the second read in a row that did not wait, by briefly waiting on this socket.
-     *
-     * @param resource $stream
+     * Takes the bytes that are already here without waiting, or an empty string when there are none.
      */
-    private function giveWayOnTheSecondReadWithoutWaiting($stream): void
+    public function readAvailable(): string
     {
-        if (!$this->skippedLastWait) {
-            $this->skippedLastWait = true;
-
-            return;
-        }
-        $this->skippedLastWait = false;
-
-        // A read select would return at once for bytes PHP already holds.
-        $read = [];
-        $write = [$stream];
-        $except = [];
-        @stream_select(
-            $read,
-            $write,
-            $except,
-            0,
-            self::GIVE_WAY_MICROSECONDS,
-        );
-    }
-
-    /**
-     * A timeout given for the read also bounds the stream, which a partial TLS record would otherwise hold.
-     *
-     * @param resource $stream
-     * @throws IdleTimeoutException|ReadTimeoutException
-     */
-    private function readBlocking(
-        $stream,
-        ReadDeadline $deadline,
-    ): string|false {
-        $isSelectable = $this->awaitReadable(
-            $stream,
-            $deadline,
-        );
-        if (!$isSelectable) {
-            return $this->readByPolling(
-                $stream,
-                $deadline,
-            );
-        }
-        $streamTimeout = $deadline->streamTimeout();
-        if ($streamTimeout === null) {
-            return $this->fetch(
-                $stream,
-                $deadline,
-            );
-        }
-
-        $this->setReadTimeout(
-            $stream,
-            $streamTimeout,
-        );
-        try {
-            return $this->fetch(
-                $stream,
-                $deadline,
-            );
-        } finally {
-            $this->setStreamOpts();
-        }
-    }
-
-    /**
-     * @param resource $stream
-     * @throws IdleTimeoutException|ReadTimeoutException
-     */
-    private function fetch(
-        $stream,
-        ReadDeadline $deadline,
-    ): string|false {
-        stream_set_blocking(
-            $stream,
-            true,
-        );
-        $data = fread(
-            $stream,
-            $this->options->getBufferSize(),
-        );
-
-        // A blocking read yields no bytes on either a peer disconnect (feof, empty string) or a read timeout
-        // (false). Only the timeout case sets the timed_out meta flag, which distinguishes the two.
-        if (($data === '' || $data === false) && $this->hasReadTimedOut($stream, $deadline)) {
-            throw $deadline->exceeded();
-        }
-
-        return $data === ''
-            ? false
-            : $data;
-    }
-
-    /**
-     * Take whatever is already buffered without waiting.
-     *
-     * @param resource $stream
-     * @param positive-int|null $length The most bytes to take, the buffer size when null.
-     * @return string Whatever is in the buffer. Empty string when nothing is.
-     */
-    private function readWithoutBlocking(
-        $stream,
-        ?int $length = null,
-    ): string {
-        stream_set_blocking($stream, false);
-
-        $data = fread(
-            $stream,
-            $length ?? $this->options->getBufferSize(),
-        );
-
-        stream_set_blocking($stream, true);
-
-        return $data === false
-            ? ''
-            : $data;
-    }
-
-    /**
-     * Wait for the socket to become readable. This enforces the deadline that the blocking read would.
-     *
-     * Waiting here returns on EINTR and lets the caller run its signal handlers.
-     *
-     * @param resource $stream
-     * @return bool false when a select cannot watch the stream, as past FD_SETSIZE or once it is closed.
-     * @throws IdleTimeoutException|ReadTimeoutException
-     */
-    private function awaitReadable(
-        $stream,
-        ReadDeadline $deadline,
-    ): bool {
-        if (!$this->skippedLastWait && self::selectReadable($stream, 0.0) > 0) {
-            $this->skippedLastWait = true;
-
-            return true;
-        }
-        $this->skippedLastWait = false;
-
-        return $this->selectUntilReadable(
-            $stream,
-            $deadline,
-        );
-    }
-
-    /**
-     * Selects until the stream is readable or the deadline passes, returning false when a select cannot watch it.
-     *
-     * @param resource $stream
-     * @throws IdleTimeoutException|ReadTimeoutException
-     */
-    private function selectUntilReadable(
-        $stream,
-        ReadDeadline $deadline,
-    ): bool {
-        while (true) {
-            $ready = self::selectReadable(
-                $stream,
-                min(
-                    $deadline->remaining() ?? self::READ_WAIT_SECONDS,
-                    self::READ_WAIT_SECONDS,
-                ),
-            );
-            if ($ready === false && is_resource($stream)) {
-                $ready = self::selectReadable(
-                    $stream,
-                    0.0,
-                );
-            }
-            if ($ready === false || !is_resource($stream)) {
-                return false;
-            }
-            if ($ready > 0) {
-                return true;
-            }
-            if ($deadline->hasPassed()) {
-                throw $deadline->exceeded();
-            }
-        }
-    }
-
-    /**
-     * Reads by retrying without blocking, for a stream a select cannot watch.
-     *
-     * @param resource $stream
-     * @throws IdleTimeoutException|ReadTimeoutException
-     */
-    private function readByPolling(
-        $stream,
-        ReadDeadline $deadline,
-    ): string|false {
-        if (!is_resource($stream)) {
-            return false;
-        }
-        stream_set_blocking(
-            $stream,
-            false,
-        );
-
-        try {
-            return $this->pollForData(
-                $stream,
-                $deadline,
-            );
-        } finally {
-            if (is_resource($stream)) {
-                stream_set_blocking(
-                    $stream,
-                    true,
-                );
-            }
-        }
-    }
-
-    /**
-     * @param resource $stream
-     * @throws IdleTimeoutException|ReadTimeoutException
-     */
-    private function pollForData(
-        $stream,
-        ReadDeadline $deadline,
-    ): string|false {
-        $backoff = new PollBackoff();
-
-        while (is_resource($stream)) {
-            $data = fread(
-                $stream,
-                $this->options->getBufferSize(),
-            );
-            if ($data !== false && $data !== '') {
-                return $data;
-            }
-            if (feof($stream)) {
-                return false;
-            }
-            if ($deadline->hasPassed()) {
-                throw $deadline->exceeded();
-            }
-            usleep($backoff->next());
-        }
-
-        return false;
-    }
-
-    /**
-     * @param resource $stream
-     */
-    private function hasReadTimedOut(
-        $stream,
-        ReadDeadline $deadline,
-    ): bool {
-        return $deadline->isBounded()
-            && stream_get_meta_data($stream)['timed_out'] === true;
-    }
-
-    /**
-     * Never below a millisecond, since a stream timeout of zero waits without limit on TLS.
-     *
-     * @param resource $stream
-     */
-    private function setReadTimeout(
-        $stream,
-        float $seconds,
-    ): void {
-        $seconds = max(
-            self::MINIMUM_STREAM_TIMEOUT,
-            $seconds,
-        );
-
-        stream_set_timeout(
-            $stream,
-            (int) $seconds,
-            (int) (fmod(
-                $seconds,
-                1.0,
-            ) * self::MICROSECONDS_PER_SECOND),
-        );
+        return $this->getConnection()->readAvailable();
     }
 
     public function write(string $data): static
     {
-        $timeout = $this->options->getTimeoutWrite();
-        $stream = $this->getStream();
-
-        if ($timeout <= 0) {
-            @fwrite(
-                $stream,
-                $data,
-            );
-
-            return $this;
-        }
-
-        $this->writeTimeoutEnforcer->write(
-            $stream,
-            $data,
-            $timeout,
-        );
-
-        return $this;
-    }
-
-    public function block(bool $block): static
-    {
-        stream_set_blocking(
-            $this->getStream(),
-            $block
-        );
+        $this->getConnection()->write($data);
 
         return $this;
     }
@@ -506,7 +104,7 @@ class Socket
 
     public function isEncrypted(): bool
     {
-        return $this->isEncrypted;
+        return $this->connection?->isEncrypted() ?? false;
     }
 
     /**
@@ -541,13 +139,9 @@ class Socket
      */
     public function close(bool $shutdown = true): static
     {
-        if ($this->socket !== null) {
-            $shutdown
-                ? stream_socket_shutdown($this->socket, STREAM_SHUT_RDWR)
-                : fclose($this->socket);
-        }
+        $this->connection?->close($shutdown);
+        $this->connection = null;
         $this->socket = null;
-        $this->isEncrypted = false;
         $this->context = null;
 
         return $this;
@@ -560,40 +154,7 @@ class Socket
      */
     public function encrypt(bool $encrypt): static
     {
-        $stream = $this->getStream();
-
-        stream_set_blocking(
-            $stream,
-            true,
-        );
-        // Bounded on its own, since the read timeout belongs to an idle session and can be far longer.
-        stream_set_timeout(
-            $stream,
-            $this->options->getTimeoutHandshake(),
-        );
-
-        // Suppressed so a peer that stalls the handshake cannot make the process write to stderr.
-        $result = @stream_socket_enable_crypto(
-            $stream,
-            $encrypt,
-            $this->options->getSslCryptoMethod(),
-        );
-        $lastError = error_get_last();
-
-        $this->setStreamOpts();
-        stream_set_blocking(
-            $stream,
-            false,
-        );
-
-        if ($result !== true) {
-            throw new ConnectionException(sprintf(
-                'Unable to %s encryption on TCP connection. %s',
-                $encrypt ? 'enable' : 'disable',
-                $lastError['message'] ?? $this->errorMessage,
-            ));
-        }
-        $this->isEncrypted = $encrypt;
+        $this->getConnection()->encrypt($encrypt);
 
         return $this;
     }
@@ -603,40 +164,11 @@ class Socket
      */
     public function connect(string $host): static
     {
-        $transport = $this->options->getTransport();
-        $scheme = $transport === Transport::Tcp && $this->options->isUseSsl()
-            ? 'ssl'
-            : $transport->value;
-
-        $uri = $scheme . '://' . $host;
-        if ($transport !== Transport::Unix) {
-            $uri .= ':' . $this->options->getPort();
-        }
-
-        $errorNumber = 0;
-        $errorMessage = '';
-        $socket = @stream_socket_client(
-            $uri,
-            $errorNumber,
-            $errorMessage,
-            $this->options->getTimeoutConnect(),
-            STREAM_CLIENT_CONNECT,
+        $this->attach($this->options->getIo()->connect(
+            $host,
+            $this->options,
             $this->createSocketContext(),
-        );
-        $this->errorNumber = $errorNumber ?? 0;
-        $this->errorMessage = $errorMessage ?? '';
-
-        if ($socket === false) {
-            throw new ConnectionException(sprintf(
-                'Unable to connect to %s: %s',
-                $host,
-                $this->errorMessage,
-            ));
-        }
-        $this->socket = $socket;
-        $this->peerAddress = $this->peerAddressOf($socket);
-        $this->setStreamOpts();
-        $this->isEncrypted = $this->options->isUseSsl();
+        ));
 
         return $this;
     }
@@ -726,57 +258,24 @@ class Socket
     }
 
     /**
-     * Sets options on the stream that must be done after it is a resource.
-     */
-    protected function setStreamOpts(): void
-    {
-        stream_set_timeout(
-            $this->getStream(),
-            $this->options->getTimeoutRead(),
-        );
-    }
-
-    /**
-     * @return resource
-     * @throws ConnectionException
-     */
-    protected function getStream()
-    {
-        if ($this->socket === null) {
-            throw new ConnectionException('The socket is not connected.');
-        }
-
-        return $this->socket;
-    }
-
-    /**
-     * Waits up to the timeout in seconds, or without limit when null, for the stream to become readable.
-     *
      * @param resource $stream
      */
-    protected static function selectReadable(
-        $stream,
-        ?float $timeout,
-    ): int|false {
-        $read = [$stream];
-        $write = [];
-        $except = [];
-        $fraction = $timeout === null
-            ? 0.0
-            : fmod(
-                $timeout,
-                1.0,
-            );
-
-        return @stream_select(
-            $read,
-            $write,
-            $except,
-            $timeout === null
-                ? null
-                : (int) $timeout,
-            (int) ($fraction * self::MICROSECONDS_PER_SECOND),
+    private function attach($stream): void
+    {
+        $this->socket = $stream;
+        $this->peerAddress = $this->peerAddressOf($stream);
+        $this->connection = $this->options->getIo()->attach(
+            $stream,
+            $this->options,
         );
+    }
+
+    /**
+     * @throws ConnectionException
+     */
+    private function getConnection(): ConnectionIoInterface
+    {
+        return $this->connection ?? throw new ConnectionException('The socket is not connected.');
     }
 
     /**
