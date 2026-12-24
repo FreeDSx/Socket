@@ -105,26 +105,31 @@ final class TlsWriteTest extends TestCase
     public function test_a_connection_is_encrypted_once_its_handshake_completes(): void
     {
         $server = $this->bindServerForDeferredTls(new SocketServerOptions());
-        $client = ClosingTlsClient::start($this->port);
+        $client = SlowReadingTlsClient::start(
+            $this->port,
+            0.0,
+        );
 
         try {
             $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
             $before = $connection->isEncrypted();
             $connection->encrypt(true);
-
-            self::assertSame(
-                [
-                    false,
-                    true,
-                ],
-                [
-                    $before,
-                    $connection->isEncrypted(),
-                ],
-            );
+            $after = $connection->isEncrypted();
+            $connection->close();
         } finally {
-            $client->awaitExit();
             $server->close();
         }
+        $client->awaitBytesRead();
+
+        self::assertSame(
+            [
+                false,
+                true,
+            ],
+            [
+                $before,
+                $after,
+            ],
+        );
     }
 }
