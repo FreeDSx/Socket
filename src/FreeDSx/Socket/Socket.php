@@ -37,17 +37,17 @@ use function sprintf;
 use function stream_context_create;
 use function stream_context_get_options;
 use function stream_get_meta_data;
-use function stream_select;
 use function stream_set_blocking;
 use function stream_set_timeout;
 use function stream_socket_client;
 use function stream_socket_enable_crypto;
 use function stream_socket_get_name;
 use function stream_socket_shutdown;
-use function usleep;
 
 /**
  * Represents a generic socket.
+ *
+ * Functions that wait are left unimported, since the JIT can bind an imported one before something else may hook it (such as Swoole).
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
