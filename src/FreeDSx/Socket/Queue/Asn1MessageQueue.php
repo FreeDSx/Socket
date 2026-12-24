@@ -19,7 +19,7 @@ use FreeDSx\Asn1\Exception\PartialPduException;
 use FreeDSx\Asn1\Type\AbstractType;
 use FreeDSx\Socket\Exception\PartialMessageException;
 use FreeDSx\Socket\PduInterface;
-use FreeDSx\Socket\Socket;
+use FreeDSx\Socket\SocketInterface;
 use RuntimeException;
 use UnexpectedValueException;
 use function get_debug_type;
@@ -35,7 +35,7 @@ class Asn1MessageQueue extends MessageQueue
      * @param class-string<PduInterface>|null $pduClass
      */
     public function __construct(
-        Socket $socket,
+        SocketInterface $socket,
         protected EncoderInterface $encoder,
         protected ?string $pduClass = null,
     ) {

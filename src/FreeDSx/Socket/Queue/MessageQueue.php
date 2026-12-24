@@ -15,7 +15,7 @@ namespace FreeDSx\Socket\Queue;
 
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\PartialMessageException;
-use FreeDSx\Socket\Socket;
+use FreeDSx\Socket\SocketInterface;
 use Generator;
 use function strlen;
 use function substr;
@@ -31,7 +31,7 @@ abstract class MessageQueue
 
     protected string $toConsume = '';
 
-    public function __construct(protected Socket $socket)
+    public function __construct(protected SocketInterface $socket)
     {
     }
 

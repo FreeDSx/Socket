@@ -27,6 +27,7 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\ExhaustsDescriptors;
 use Tests\Support\FreeDSx\Socket\HoldsDescriptorsPastSelect;
 use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
 use Tests\Support\FreeDSx\Socket\RequiresUnixTransport;
@@ -35,13 +36,12 @@ use Throwable;
 
 final class SocketServerTest extends TestCase
 {
+    use ExhaustsDescriptors;
     use GeneratesCertificates;
     use HoldsDescriptorsPastSelect;
     use RequiresNonWindows;
     use RequiresUnixTransport;
     use RunsInCoroutine;
-
-    private const SPARE_DESCRIPTORS = 8;
 
     private string $testSocket = '';
 
@@ -115,19 +115,40 @@ final class SocketServerTest extends TestCase
             Transport::Tcp,
             $this->subject->getOptions()->getTransport(),
         );
-        self::assertTrue($this->subject->isConnected());
+        self::assertTrue(self::canConnectTo('tcp://127.0.0.1:33389'));
         $this->subject->close();
-        self::assertFalse($this->subject->isConnected());
+        self::assertFalse(self::canConnectTo('tcp://127.0.0.1:33389'));
     }
 
-    public function test_it_should_construct_a_udp_based_socket_server(): void
+    public function test_it_should_refuse_to_listen_over_udp(): void
     {
-        $this->subject = SocketServer::bindUdp('0.0.0.0', 33389);
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('A socket server cannot accept clients over UDP.');
 
-        self::assertSame(
-            Transport::Udp,
-            $this->subject->getOptions()->getTransport(),
+        SocketServer::bind(
+            '127.0.0.1',
+            $this->port,
+            (new SocketServerOptions())->setTransport(Transport::Udp),
         );
+    }
+
+    public function test_it_should_refuse_to_listen_without_a_port_unless_it_is_unix_based(): void
+    {
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('The port must be set if not using a unix based socket.');
+
+        SocketServer::bind(
+            '127.0.0.1',
+            null,
+        );
+    }
+
+    public function test_it_should_accept_nothing_once_it_is_closed(): void
+    {
+        $server = $this->bindTcpServer();
+        $server->close();
+
+        self::assertNull($server->accept(1.0));
     }
 
     public function test_it_should_construct_a_unix_based_socket_server(): void
@@ -140,9 +161,9 @@ final class SocketServerTest extends TestCase
             Transport::Unix,
             $this->subject->getOptions()->getTransport(),
         );
-        self::assertTrue($this->subject->isConnected());
+        self::assertTrue(self::canConnectTo('unix://' . $this->testSocket));
         $this->subject->close();
-        self::assertFalse($this->subject->isConnected());
+        self::assertFalse(self::canConnectTo('unix://' . $this->testSocket));
     }
 
     public function test_it_should_still_serve_a_unix_client_when_tcp_no_delay_is_set(): void
@@ -168,19 +189,6 @@ final class SocketServerTest extends TestCase
         } finally {
             $client->close();
         }
-    }
-
-    public function test_it_should_receive_data(): void
-    {
-        $this->subject = SocketServer::bindUdp('0.0.0.0', 33389);
-
-        $client = Socket::udp(
-            '127.0.0.1',
-            (new SocketOptions())->setPort(33389),
-        );
-        $client->write('foo');
-
-        self::assertSame('foo', $this->subject->receive());
     }
 
     public function test_it_should_apply_idle_timeout_to_accepted_client_read_timeout(): void
@@ -253,14 +261,15 @@ final class SocketServerTest extends TestCase
         self::assertNull($this->subject->accept(2.5));
     }
 
-    public function test_close_without_shutdown_closes_only_its_own_descriptor(): void
+    public function test_it_should_close_once_through_the_configured_io(): void
     {
-        $listener = null;
         $io = $this->createMock(IoInterface::class);
-        $io->method('prepareListener')
-            ->willReturnCallback(static function ($stream) use (&$listener): void {
-                $listener = $stream;
-            });
+        $io->expects(self::once())
+            ->method('closeListener')
+            ->with(
+                self::isResource(),
+                false,
+            );
         $subject = SocketServer::bindTcp(
             '127.0.0.1',
             $this->port,
@@ -268,11 +277,7 @@ final class SocketServerTest extends TestCase
         );
 
         $subject->close(shutdown: false);
-
-        self::assertSame(
-            'resource (closed)',
-            gettype($listener),
-        );
+        $subject->close();
     }
 
     public function test_it_should_wait_out_the_timeout_when_no_client_arrives(): void
@@ -315,21 +320,6 @@ final class SocketServerTest extends TestCase
             'infinite' => [INF],
             'not a number' => [NAN],
         ];
-    }
-
-    public function test_it_should_not_accept_on_a_udp_server(): void
-    {
-        $this->subject = SocketServer::bindUdp(
-            '127.0.0.1',
-            $this->port,
-        );
-        $client = Socket::udp(
-            '127.0.0.1',
-            (new SocketOptions())->setPort($this->port),
-        );
-        $client->write('foo');
-
-        self::assertNull($this->subject->accept(0.2));
     }
 
     #[RunInSeparateProcess]
@@ -566,66 +556,15 @@ final class SocketServerTest extends TestCase
         return $file;
     }
 
-    private function requireDescriptorLimits(): void
+    private static function canConnectTo(string $uri): bool
     {
-        $this->requireNonWindows('Windows has no descriptor limit to exhaust.');
-        if (!extension_loaded('posix')) {
-            self::markTestSkipped('The posix extension is required to lower the descriptor limit.');
+        $client = @stream_socket_client($uri);
+        if ($client === false) {
+            return false;
         }
-    }
+        fclose($client);
 
-    /**
-     * Runs the callback with only the given number of descriptors free, by lowering the limit and holding the rest.
-     */
-    private function withoutFreeDescriptors(
-        callable $callback,
-        int $free = 0,
-    ): mixed {
-        $limits = posix_getrlimit();
-        $soft = self::limitOf($limits['soft openfiles'] ?? 'unlimited');
-        $hard = self::limitOf($limits['hard openfiles'] ?? 'unlimited');
-        $lowered = posix_setrlimit(
-            POSIX_RLIMIT_NOFILE,
-            count((array) scandir('/dev/fd')) + self::SPARE_DESCRIPTORS,
-            $hard,
-        );
-        if (!$lowered) {
-            self::markTestSkipped('The descriptor limit could not be lowered.');
-        }
-
-        // The test runner's own handler may need a class file it cannot open while no descriptor is free.
-        set_error_handler(static fn (): bool => true);
-        $held = [];
-        try {
-            while (count($held) < self::SPARE_DESCRIPTORS * 4) {
-                $handle = @fopen(
-                    '/dev/null',
-                    'r',
-                );
-                if ($handle === false) {
-                    break;
-                }
-                $held[] = $handle;
-            }
-            $this->closeClients(array_splice(
-                $held,
-                0,
-                $free,
-            ));
-
-            return $callback();
-        } finally {
-            $this->closeClients($held);
-            restore_error_handler();
-            $restored = posix_setrlimit(
-                POSIX_RLIMIT_NOFILE,
-                $soft,
-                $hard,
-            );
-            if (!$restored) {
-                self::fail('The descriptor limit could not be restored.');
-            }
-        }
+        return true;
     }
 
     private static function portOf(string $name): int
@@ -657,12 +596,5 @@ final class SocketServerTest extends TestCase
         }
 
         return self::portOf($name);
-    }
-
-    private static function limitOf(int|string $limit): int
-    {
-        return $limit === 'unlimited'
-            ? POSIX_RLIMIT_INFINITY
-            : (int) $limit;
     }
 }

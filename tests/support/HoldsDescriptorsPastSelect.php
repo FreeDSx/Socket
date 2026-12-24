@@ -24,16 +24,25 @@ trait HoldsDescriptorsPastSelect
      */
     private function holdDescriptorsPastSelect(): array
     {
+        $wanted = 1100 + self::HEADROOM;
         $held = [];
-        while (count($held) < 1100 + self::HEADROOM) {
+        // The test runner's own handler may need a class file it cannot open while no descriptor is free.
+        set_error_handler(static fn (): bool => true);
+        while (count($held) < $wanted) {
             $handle = @fopen(
                 '/dev/null',
                 'r',
             );
             if ($handle === false) {
-                self::markTestSkipped('Not enough descriptors to pass what select can watch.');
+                break;
             }
             $held[] = $handle;
+        }
+        restore_error_handler();
+
+        if (count($held) < $wanted) {
+            $this->releaseDescriptors($held);
+            self::markTestSkipped('Not enough descriptors to pass what select can watch.');
         }
         $this->releaseDescriptors(array_splice(
             $held,

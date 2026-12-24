@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket\Io;
 
+use FreeDSx\Socket\Datagram\Datagram;
 use FreeDSx\Socket\Exception\AcceptException;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\SocketOptionsInterface;
@@ -36,7 +37,7 @@ interface IoInterface
     );
 
     /**
-     * Readies a listener that was just bound, before the first accept on it.
+     * Readies a listener that was just bound, before the first accept or receive on it.
      *
      * @param resource $listener
      */
@@ -53,6 +54,27 @@ interface IoInterface
         $listener,
         ?float $timeout,
     );
+
+    /**
+     * Waits for a datagram as an accept does for a client, returning null when none arrives or the wait ends early.
+     *
+     * @param resource $listener
+     * @param positive-int $length The most bytes to take, which has to fit the longest datagram expected.
+     */
+    public function receive(
+        $listener,
+        ?float $timeout,
+        int $length,
+    ): ?Datagram;
+
+    /**
+     * @param resource $listener
+     * @param bool $shutdown False closes only this process's FD copy without affecting shared socket state.
+     */
+    public function closeListener(
+        $listener,
+        bool $shutdown,
+    ): void;
 
     /**
      * @param resource $stream
