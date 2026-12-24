@@ -18,27 +18,21 @@ use FreeDSx\Socket\Exception\ConnectionException;
 use function array_filter;
 use function array_values;
 use function class_exists;
-use function error_clear_last;
-use function error_get_last;
+use function fclose;
 use function is_finite;
-use function is_resource;
 use function is_string;
-use function min;
 use function sprintf;
-use function stream_socket_accept;
+use function stream_context_create;
+use function stream_set_blocking;
 use function stream_socket_recvfrom;
 use function stream_socket_server;
+use function stream_socket_shutdown;
 
 /**
  * TCP/UDP/UNIX socket server to accept client connections.
  */
 class SocketServer extends Socket
 {
-    /**
-     * Bounds the accept call itself in seconds, since a coroutine-hooked accept without a timeout waits for a client.
-     */
-    private const ACCEPT_WAIT_SECONDS = 0.01;
-
     /**
      * @var list<Socket>
      */
@@ -109,19 +103,19 @@ class SocketServer extends Socket
             $flags,
             $this->createSocketContext(),
         );
-        $this->errorNumber = $errorNumber ?? 0;
-        $this->errorMessage = $errorMessage ?? '';
 
         if ($socket === false) {
             throw new ConnectionException(sprintf(
                 'Unable to open %s socket (%s): %s',
                 \strtoupper($this->options->getTransport()->value),
-                $this->errorNumber,
-                $this->errorMessage,
+                $errorNumber ?? 0,
+                $errorMessage ?? '',
             ));
         }
         $this->socket = $socket;
-        self::loadAcceptClasses();
+        $this->options->getIo()->prepareListener($socket);
+        // An accepted client may take the last descriptor, leaving none to load this with.
+        class_exists(SocketAddress::class);
 
         return $this;
     }
@@ -137,9 +131,12 @@ class SocketServer extends Socket
             return null;
         }
 
-        $accepted = $this->acceptWithin(
+        $isUnbounded = $timeout < 0 || !is_finite($timeout);
+        $accepted = $this->options->getIo()->accept(
             $this->socket,
-            self::waitOf($timeout),
+            $isUnbounded
+                ? null
+                : $timeout,
         );
         if ($accepted === null) {
             return null;
@@ -155,92 +152,22 @@ class SocketServer extends Socket
     }
 
     /**
-     * Waiting before accepting is what tells a failure from a timeout.
-     *
-     * @param resource $socket
-     * @return resource|null
-     * @throws AcceptException
+     * @param bool $shutdown False closes only this process's FD copy without affecting shared socket state.
      */
-    private function acceptWithin(
-        $socket,
-        ?float $wait,
-    ) {
-        $ready = self::selectReadable(
-            $socket,
-            $wait,
-        );
-
-        // A wait that fails, such as one a signal interrupts, falls back to waiting in the accept call.
-        if ($ready === false) {
-            $accepted = @stream_socket_accept(
-                $socket,
-                $wait ?? -1.0,
-            );
-
-            return is_resource($accepted)
-                ? $accepted
-                : null;
-        }
-
-        return $ready > 0
-            ? $this->acceptWaitingClient($socket)
-            : null;
-    }
-
-    /**
-     * @param resource $socket
-     * @return resource|null
-     * @throws AcceptException
-     */
-    private function acceptWaitingClient($socket)
+    public function close(bool $shutdown = true): static
     {
-        error_clear_last();
-        $accepted = @stream_socket_accept(
-            $socket,
-            self::ACCEPT_WAIT_SECONDS,
-        );
-        if (is_resource($accepted)) {
-            return $accepted;
+        if ($this->socket !== null) {
+            $shutdown
+                ? stream_socket_shutdown(
+                    $this->socket,
+                    STREAM_SHUT_RDWR,
+                )
+                : fclose($this->socket);
         }
-        $reason = error_get_last()['message'] ?? 'unknown error';
+        $this->socket = null;
+        $this->context = null;
 
-        // Nothing left waiting means the client went elsewhere, such as to another process or a failed TLS handshake.
-        $stillWaiting = self::selectReadable(
-            $socket,
-            0.0,
-        );
-        if ($stillWaiting !== 1) {
-            return null;
-        }
-
-        throw new AcceptException(sprintf(
-            'Unable to accept a waiting client: %s',
-            $reason,
-        ));
-    }
-
-    /**
-     * A negative or infinite timeout waits without limit, and a finite one is capped at what select accepts.
-     */
-    private static function waitOf(float $timeout): ?float
-    {
-        if ($timeout < 0 || !is_finite($timeout)) {
-            return null;
-        }
-
-        return min(
-            $timeout,
-            self::MAX_WAIT_SECONDS,
-        );
-    }
-
-    /**
-     * Loads what we need up front. This guards against being out of descriptors when we need to throw.
-     */
-    private static function loadAcceptClasses(): void
-    {
-        class_exists(AcceptException::class);
-        class_exists(SocketAddress::class);
+        return $this;
     }
 
     private static function optionsForAcceptedClient(SocketServerOptions $server): SocketOptionsInterface
@@ -260,11 +187,17 @@ class SocketServer extends Socket
      */
     public function receive(?string &$ipAddress = null): ?string
     {
-        $this->block(true);
+        if ($this->socket === null) {
+            throw new ConnectionException('The socket is not connected.');
+        }
+        stream_set_blocking(
+            $this->socket,
+            true,
+        );
 
         $received = null;
         $data = stream_socket_recvfrom(
-            $this->getStream(),
+            $this->socket,
             65507,
             0,
             $received,

@@ -13,7 +13,7 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket;
 
-use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
+use FreeDSx\Socket\Io\IoInterface;
 
 /**
  * Read-only contract Socket consumes when given configuration.
@@ -55,7 +55,7 @@ interface SocketOptionsInterface
 
     public function getTimeoutWrite(): int;
 
-    public function getWriteTimeoutEnforcer(): WriteTimeoutEnforcerInterface;
+    public function getIo(): IoInterface;
 
     /**
      * @return positive-int

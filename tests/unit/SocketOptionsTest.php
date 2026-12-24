@@ -13,10 +13,10 @@ declare(strict_types=1);
 
 namespace Tests\Unit\FreeDSx\Socket;
 
+use FreeDSx\Socket\Io\BlockingIo;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\SocketPoolOptions;
 use FreeDSx\Socket\SocketServerOptions;
-use FreeDSx\Socket\Timeout\BlockingSelectEnforcer;
 use FreeDSx\Socket\Timeout\SwooleTimerEnforcer;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
@@ -130,22 +130,22 @@ final class SocketOptionsTest extends TestCase
         self::assertSame(600, (new SocketServerOptions())->getIdleTimeout());
     }
 
-    public function test_it_defaults_to_the_blocking_select_write_timeout_enforcer(): void
+    public function test_it_defaults_to_blocking_io(): void
     {
         self::assertInstanceOf(
-            BlockingSelectEnforcer::class,
-            (new SocketOptions())->getWriteTimeoutEnforcer(),
+            BlockingIo::class,
+            (new SocketOptions())->getIo(),
         );
     }
 
-    public function test_it_can_set_the_write_timeout_enforcer(): void
+    public function test_it_can_set_the_io(): void
     {
-        $enforcer = new SwooleTimerEnforcer();
-        $options = (new SocketOptions())->setWriteTimeoutEnforcer($enforcer);
+        $io = new BlockingIo(new SwooleTimerEnforcer());
+        $options = (new SocketOptions())->setIo($io);
 
         self::assertSame(
-            $enforcer,
-            $options->getWriteTimeoutEnforcer(),
+            $io,
+            $options->getIo(),
         );
     }
 
