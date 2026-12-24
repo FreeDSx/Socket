@@ -24,13 +24,13 @@ use function max;
 use function microtime;
 use function min;
 use function sprintf;
-use function stream_select;
 use function stream_set_blocking;
 use function substr;
-use function usleep;
 
 /**
  * Bounds a stalled send with a blocking stream_select loop.
+ *
+ * Functions that wait are left unimported, since the JIT can bind an imported one before something else may hook it (such as Swoole).
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
