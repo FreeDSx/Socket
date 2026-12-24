@@ -13,24 +13,36 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket\Io;
 
+use FreeDSx\Socket\Datagram\Datagram;
 use FreeDSx\Socket\Exception\AcceptException;
 use FreeDSx\Socket\Exception\ConnectionException;
+use FreeDSx\Socket\SocketAddress;
 use FreeDSx\Socket\SocketOptionsInterface;
 use FreeDSx\Socket\Timeout\BlockingSelectEnforcer;
+use FreeDSx\Socket\Timeout\PollBackoff;
 use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
 use FreeDSx\Socket\Transport;
 
 use function class_exists;
 use function error_clear_last;
 use function error_get_last;
+use function fclose;
 use function is_resource;
+use function is_string;
+use function microtime;
 use function min;
 use function sprintf;
+use function stream_set_blocking;
+use function stream_set_timeout;
 use function stream_socket_accept;
 use function stream_socket_client;
+use function stream_socket_recvfrom;
+use function stream_socket_shutdown;
 
 /**
  * Waits by blocking the process, or only the current coroutine when something hooks the stream functions (such as Swoole).
+ *
+ * Selects and pauses are left unimported, since the JIT can bind an imported one before something else may hook it (such as Swoole).
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
@@ -43,10 +55,17 @@ final readonly class BlockingIo implements IoInterface
      */
     private const ACCEPT_WAIT_SECONDS = 0.01;
 
+    private const RECEIVE_WAIT_MICROSECONDS = 10_000;
+
     /**
      * The longest wait select accepts on every platform, in seconds.
      */
     private const MAX_WAIT_SECONDS = 86_400.0;
+
+    /**
+     * Bounds a polled receive in seconds, since a signal between two pauses goes unnoticed.
+     */
+    private const MAX_POLL_SECONDS = 1.0;
 
     public function __construct(
         private WriteTimeoutEnforcerInterface $writeTimeoutEnforcer = new BlockingSelectEnforcer(),
@@ -91,12 +110,13 @@ final readonly class BlockingIo implements IoInterface
     }
 
     /**
-     * Loads what an accept needs up front, since it may have no descriptor left to load it with.
+     * Loads what an accept or receive needs up front, since it may have no descriptor left to load it with.
      */
     public function prepareListener($listener): void
     {
         class_exists(AcceptException::class);
         class_exists(BlockingConnectionIo::class);
+        class_exists(PollBackoff::class);
     }
 
     /**
@@ -106,12 +126,7 @@ final readonly class BlockingIo implements IoInterface
         $listener,
         ?float $timeout,
     ) {
-        $wait = $timeout === null
-            ? null
-            : min(
-                $timeout,
-                self::MAX_WAIT_SECONDS,
-            );
+        $wait = self::cappedWait($timeout);
         $ready = self::selectReadable(
             $listener,
             $wait,
@@ -134,6 +149,50 @@ final readonly class BlockingIo implements IoInterface
             : null;
     }
 
+    public function receive(
+        $listener,
+        ?float $timeout,
+        int $length,
+    ): ?Datagram {
+        $ready = self::selectReadable(
+            $listener,
+            self::cappedWait($timeout),
+        );
+        // Only a stream that select cannot watch fails again, unlike a wait that a signal interrupted.
+        if ($ready === false && is_resource($listener)) {
+            $ready = self::selectReadable(
+                $listener,
+                0.0,
+            );
+        }
+        if ($ready === 0 || !is_resource($listener)) {
+            return null;
+        }
+
+        return $ready === false
+            ? $this->receiveByPolling(
+                $listener,
+                $timeout,
+                $length,
+            )
+            : $this->takeDatagram(
+                $listener,
+                $length,
+            );
+    }
+
+    public function closeListener(
+        $listener,
+        bool $shutdown,
+    ): void {
+        $shutdown
+            ? stream_socket_shutdown(
+                $listener,
+                STREAM_SHUT_RDWR,
+            )
+            : fclose($listener);
+    }
+
     public function attach(
         $stream,
         SocketOptionsInterface $options,
@@ -142,6 +201,93 @@ final readonly class BlockingIo implements IoInterface
             $stream,
             $options,
             $this->writeTimeoutEnforcer,
+        );
+    }
+
+    private static function cappedWait(?float $timeout): ?float
+    {
+        return $timeout === null
+            ? null
+            : min(
+                $timeout,
+                self::MAX_WAIT_SECONDS,
+            );
+    }
+
+    /**
+     * @param resource $listener
+     * @param positive-int $length
+     */
+    private function receiveByPolling(
+        $listener,
+        ?float $timeout,
+        int $length,
+    ): ?Datagram {
+        $deadline = microtime(true) + min(
+            $timeout ?? self::MAX_POLL_SECONDS,
+            self::MAX_POLL_SECONDS,
+        );
+        $backoff = new PollBackoff();
+
+        do {
+            $datagram = $this->takeDatagram(
+                $listener,
+                $length,
+            );
+            if ($datagram !== null || microtime(true) >= $deadline) {
+                return $datagram;
+            }
+            // Unlike other pauses, this one reports that a signal cut it short.
+            $isInterrupted = time_nanosleep(
+                0,
+                $backoff->next() * 1_000,
+            ) !== true;
+            $isUnwatchable = is_resource($listener) && self::selectReadable(
+                $listener,
+                0.0,
+            ) === false;
+        } while (!$isInterrupted && $isUnwatchable);
+
+        return null;
+    }
+
+    /**
+     * Returns null when the datagram that was waiting is gone, such as to another process.
+     *
+     * @param resource $listener
+     * @param positive-int $length
+     */
+    private function takeDatagram(
+        $listener,
+        int $length,
+    ): ?Datagram {
+        stream_set_blocking(
+            $listener,
+            false,
+        );
+        // A coroutine-hooked receive waits even on a stream that does not block.
+        stream_set_timeout(
+            $listener,
+            0,
+            self::RECEIVE_WAIT_MICROSECONDS,
+        );
+
+        $sender = null;
+        $data = stream_socket_recvfrom(
+            $listener,
+            $length,
+            0,
+            $sender,
+        );
+        if ($data === false) {
+            return null;
+        }
+
+        return new Datagram(
+            $data,
+            is_string($sender)
+                ? SocketAddress::tryFromName($sender)
+                : null,
         );
     }
 

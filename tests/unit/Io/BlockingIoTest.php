@@ -66,6 +66,55 @@ final class BlockingIoTest extends TestCase
             ->write('data');
     }
 
+    public function test_closing_a_listener_without_shutdown_closes_its_descriptor(): void
+    {
+        $listener = self::openStream();
+
+        $this->subject->closeListener(
+            $listener,
+            false,
+        );
+
+        self::assertSame(
+            'resource (closed)',
+            gettype($listener),
+        );
+    }
+
+    public function test_closing_a_listener_with_shutdown_ends_it_but_keeps_its_descriptor(): void
+    {
+        $pair = stream_socket_pair(
+            DIRECTORY_SEPARATOR === '\\'
+                ? STREAM_PF_INET
+                : STREAM_PF_UNIX,
+            STREAM_SOCK_STREAM,
+            STREAM_IPPROTO_IP,
+        );
+        if ($pair === false) {
+            self::fail('Unable to open a socket pair.');
+        }
+        [$listener, $peer] = $pair;
+        stream_set_timeout(
+            $peer,
+            1,
+        );
+
+        $this->subject->closeListener(
+            $listener,
+            true,
+        );
+        fread(
+            $peer,
+            1,
+        );
+
+        self::assertTrue(feof($peer));
+        self::assertSame(
+            'resource',
+            gettype($listener),
+        );
+    }
+
     /**
      * @return resource
      */

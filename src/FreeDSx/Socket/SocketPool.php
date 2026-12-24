@@ -30,7 +30,7 @@ class SocketPool
     /**
      * @throws ConnectionException
      */
-    public function connect(string $hostname = ''): Socket
+    public function connect(string $hostname = ''): SocketInterface
     {
         $hosts = $hostname !== ''
             ? [$hostname]

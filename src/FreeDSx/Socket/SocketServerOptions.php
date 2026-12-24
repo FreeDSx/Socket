@@ -14,7 +14,7 @@ declare(strict_types=1);
 namespace FreeDSx\Socket;
 
 /**
- * Server-side configuration consumed by SocketServer.
+ * Server-side configuration for a socket or datagram server.
  */
 final class SocketServerOptions implements SocketOptionsInterface
 {

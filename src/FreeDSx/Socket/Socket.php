@@ -14,8 +14,6 @@ declare(strict_types=1);
 namespace FreeDSx\Socket;
 
 use FreeDSx\Socket\Exception\ConnectionException;
-use FreeDSx\Socket\Exception\IdleTimeoutException;
-use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\Io\ConnectionIoInterface;
 use FreeDSx\Socket\Tls\Certificate;
 use OpenSSLCertificate;
@@ -31,19 +29,14 @@ use function stream_socket_get_name;
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
-class Socket
+class Socket implements SocketInterface
 {
-    protected ?SocketAddress $peerAddress = null;
+    private ?SocketAddress $peerAddress = null;
 
     /**
      * @var resource|null
      */
-    protected $socket;
-
-    /**
-     * @var resource|null
-     */
-    protected $context;
+    private $socket;
 
     private ?ConnectionIoInterface $connection = null;
 
@@ -52,28 +45,18 @@ class Socket
      */
     public function __construct(
         $resource = null,
-        protected readonly SocketOptionsInterface $options = new SocketOptions(),
+        private readonly SocketOptionsInterface $options = new SocketOptions(),
     ) {
         if ($resource !== null) {
             $this->attach($resource);
         }
     }
 
-    /**
-     * Waits for bytes, returning false once the peer has closed.
-     *
-     * @param float|null $timeout The most seconds the read may take when shorter than the read timeout.
-     * @throws IdleTimeoutException when the read makes no progress within the configured read timeout.
-     * @throws ReadTimeoutException when the read does not complete within the timeout given for it.
-     */
     public function read(?float $timeout = null): string|false
     {
         return $this->getConnection()->read($timeout);
     }
 
-    /**
-     * Takes the bytes that are already here without waiting, or an empty string when there are none.
-     */
     public function readAvailable(): string
     {
         return $this->getConnection()->readAvailable();
@@ -107,17 +90,11 @@ class Socket
         return $this->connection?->isEncrypted() ?? false;
     }
 
-    /**
-     * The address of the other end, or null when it is not known (such as for a socket pair).
-     */
     public function getPeerAddress(): ?SocketAddress
     {
         return $this->peerAddress;
     }
 
-    /**
-     * The peer's verified TLS certificate, if one was presented during the handshake.
-     */
     public function getPeerCertificate(): ?Certificate
     {
         if ($this->socket === null) {
@@ -134,24 +111,15 @@ class Socket
             : null;
     }
 
-    /**
-     * @param bool $shutdown False closes only this process's FD copy without affecting shared socket state.
-     */
     public function close(bool $shutdown = true): static
     {
         $this->connection?->close($shutdown);
         $this->connection = null;
         $this->socket = null;
-        $this->context = null;
 
         return $this;
     }
 
-    /**
-     * Enable/Disable encryption on the TCP connection stream.
-     *
-     * @throws ConnectionException
-     */
     public function encrypt(bool $encrypt): static
     {
         $this->getConnection()->encrypt($encrypt);
@@ -167,7 +135,9 @@ class Socket
         $this->attach($this->options->getIo()->connect(
             $host,
             $this->options,
-            $this->createSocketContext(),
+            stream_context_create([
+                'ssl' => $this->options->toStreamContextSslOptions(),
+            ]),
         ));
 
         return $this;
@@ -243,18 +213,6 @@ class Socket
             $host,
             $options,
         );
-    }
-
-    /**
-     * @return resource
-     */
-    protected function createSocketContext()
-    {
-        $this->context = stream_context_create([
-            'ssl' => $this->options->toStreamContextSslOptions(),
-        ]);
-
-        return $this->context;
     }
 
     /**
