@@ -14,7 +14,7 @@ declare(strict_types=1);
 namespace FreeDSx\Socket\Exception;
 
 /**
- * Thrown when a write blocks longer than the configured write timeout.
+ * Thrown when a write blocks longer than the write timeout, or the read timeout when there is none.
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */

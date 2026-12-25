@@ -18,7 +18,7 @@ use FreeDSx\Socket\Exception\ConnectionException;
 use function error_get_last;
 
 /**
- * Shared write-failure throwing for the write timeout enforcers.
+ * Shared write-failure throwing for everything that writes to a stream.
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
