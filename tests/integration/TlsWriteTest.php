@@ -14,11 +14,13 @@ declare(strict_types=1);
 namespace Tests\Integration\FreeDSx\Socket;
 
 use FreeDSx\Socket\Exception\ConnectionException;
+use FreeDSx\Socket\Exception\WriteTimeoutException;
 use FreeDSx\Socket\SocketServerOptions;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\FreeDSx\Socket\BoundsRunawaySpins;
+use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
 use Tests\Support\FreeDSx\Socket\Tls\ClosingTlsClient;
 use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 use Tests\Support\FreeDSx\Socket\Tls\SlowReadingTlsClient;
@@ -27,6 +29,7 @@ use Throwable;
 final class TlsWriteTest extends TestCase
 {
     use BoundsRunawaySpins;
+    use RunsInCoroutine;
     use ServesTls;
 
     private const LARGE_WRITE = 8 * 1024 * 1024;
@@ -102,6 +105,35 @@ final class TlsWriteTest extends TestCase
         );
     }
 
+    public function test_an_untimed_write_throws_when_the_peer_stops_reading_past_the_read_timeout(): void
+    {
+        [$caught] = $this->writeToAStalledPeer();
+
+        self::assertInstanceOf(
+            WriteTimeoutException::class,
+            $caught,
+        );
+    }
+
+    public function test_an_untimed_write_in_a_coroutine_only_loses_data_when_it_throws(): void
+    {
+        if (!extension_loaded('swoole')) {
+            self::markTestSkipped('The swoole extension is required.');
+        }
+        $caught = null;
+        $received = null;
+
+        $this->runInCoroutine(function () use (&$caught, &$received): void {
+            [$caught, $received] = $this->writeToAStalledPeer();
+        });
+
+        self::assertSame(
+            $received < self::LARGE_WRITE,
+            $caught instanceof WriteTimeoutException,
+            $caught?->getMessage() ?? 'The write did not throw.',
+        );
+    }
+
     public function test_a_connection_is_encrypted_once_its_handshake_completes(): void
     {
         $server = $this->bindServerForDeferredTls(new SocketServerOptions());
@@ -131,5 +163,41 @@ final class TlsWriteTest extends TestCase
                 $after,
             ],
         );
+    }
+
+    /**
+     * @return array{?Throwable, int} What the write threw and the number of bytes the peer got.
+     */
+    private function writeToAStalledPeer(): array
+    {
+        // Swoole fails a handshake that asks to capture the certificate of a client without one.
+        $server = $this->bindServerForDeferredTls((new SocketServerOptions())
+            ->setSslCapturePeerCert(false)
+            ->setIdleTimeout(1));
+        $client = SlowReadingTlsClient::start(
+            $this->port,
+            3.0,
+        );
+        $connection = null;
+        $caught = null;
+
+        try {
+            $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+            $connection->encrypt(true);
+            $connection->write(str_repeat(
+                'x',
+                self::LARGE_WRITE,
+            ));
+        } catch (Throwable $e) {
+            $caught = $e;
+        } finally {
+            $connection?->close();
+            $server->close();
+        }
+
+        return [
+            $caught,
+            $client->awaitBytesRead(),
+        ];
     }
 }

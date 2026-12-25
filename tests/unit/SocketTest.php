@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Tests\Unit\FreeDSx\Socket;
 
+use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
@@ -44,6 +45,8 @@ final class SocketTest extends TestCase
     use BoundsRunawaySpins;
     use ReadiesAnotherCoroutine;
     use RunsInCoroutine;
+
+    private const LARGE_WRITE = 8 * 1024 * 1024;
 
     /**
      * @var resource|null
@@ -117,6 +120,124 @@ final class SocketTest extends TestCase
             '0123456789',
             fread($remote, 10),
         );
+    }
+
+    public function test_an_untimed_write_throws_when_the_peer_stops_reading_past_the_read_timeout(): void
+    {
+        $this->requireBoundedPlainWrite();
+        [$local] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setTimeoutRead(1),
+        );
+
+        $this->expectException(WriteTimeoutException::class);
+
+        $subject->write(str_repeat(
+            'x',
+            self::LARGE_WRITE,
+        ));
+    }
+
+    public function test_an_untimed_write_that_fails_after_one_timed_out_is_not_reported_as_a_timeout(): void
+    {
+        $this->requireBoundedPlainWrite();
+        [$local, $remote] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setTimeoutRead(1),
+        );
+        $caught = [];
+
+        for ($i = 0; $i < 2; $i++) {
+            try {
+                $subject->write(str_repeat(
+                    'x',
+                    self::LARGE_WRITE,
+                ));
+            } catch (ConnectionException $e) {
+                $caught[] = $e::class;
+            }
+            if (is_resource($remote)) {
+                fclose($remote);
+            }
+        }
+
+        self::assertSame(
+            [
+                WriteTimeoutException::class,
+                ConnectionException::class,
+            ],
+            $caught,
+        );
+    }
+
+    public function test_an_untimed_write_throws_when_a_signal_handler_closes_its_socket(): void
+    {
+        $this->requireBoundedPlainWrite();
+        if (!function_exists('pcntl_async_signals')) {
+            self::markTestSkipped('The pcntl extension is required to deliver a signal mid-write.');
+        }
+        [$local] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setTimeoutRead(2),
+        );
+        pcntl_async_signals(true);
+        pcntl_signal(
+            SIGALRM,
+            static function () use ($subject): void {
+                $subject->close(false);
+            },
+        );
+        pcntl_alarm(1);
+
+        $this->expectException(ConnectionException::class);
+
+        try {
+            $subject->write(str_repeat(
+                'x',
+                self::LARGE_WRITE,
+            ));
+        } finally {
+            pcntl_alarm(0);
+            pcntl_signal(
+                SIGALRM,
+                SIG_DFL,
+            );
+        }
+    }
+
+    public function test_an_untimed_write_to_a_peer_that_has_closed_throws(): void
+    {
+        [$local, $remote] = $this->createSocketPair();
+        $subject = new Socket(
+            $local,
+            new SocketOptions(),
+        );
+        fclose($remote);
+
+        $this->expectException(ConnectionException::class);
+
+        for ($i = 0; $i < 100; $i++) {
+            $subject->write('data');
+            usleep(1_000);
+        }
+    }
+
+    public function test_an_untimed_write_of_a_datagram_that_is_too_large_throws(): void
+    {
+        $subject = Socket::udp(
+            '127.0.0.1',
+            (new SocketOptions())->setPort(9),
+        );
+
+        $this->expectException(ConnectionException::class);
+
+        $subject->write(str_repeat(
+            'x',
+            70_000,
+        ));
     }
 
     public function test_a_bounded_write_sends_all_data_when_the_peer_reads(): void
@@ -954,6 +1075,13 @@ final class SocketTest extends TestCase
         );
 
         self::assertFalse($socket->isEncrypted());
+    }
+
+    private function requireBoundedPlainWrite(): void
+    {
+        if (PHP_OS_FAMILY !== 'Linux') {
+            self::markTestSkipped('Only Linux applies the read timeout to a plain write.');
+        }
     }
 
     /**

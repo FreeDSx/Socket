@@ -40,7 +40,7 @@ interface ConnectionIoInterface
     public function readAvailable(): string;
 
     /**
-     * @throws WriteTimeoutException when the send makes no progress within the configured write timeout.
+     * @throws WriteTimeoutException when the send makes no progress within the write timeout, or the read timeout when there is none.
      * @throws ConnectionException
      */
     public function write(string $data): void;

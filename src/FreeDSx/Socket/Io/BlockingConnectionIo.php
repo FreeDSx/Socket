@@ -16,11 +16,14 @@ namespace FreeDSx\Socket\Io;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
+use FreeDSx\Socket\Exception\WriteTimeoutException;
 use FreeDSx\Socket\SocketOptionsInterface;
 use FreeDSx\Socket\Timeout\PollBackoff;
 use FreeDSx\Socket\Timeout\ReadDeadline;
+use FreeDSx\Socket\Timeout\ThrowsWriteError;
 use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
 
+use function error_clear_last;
 use function error_get_last;
 use function fclose;
 use function feof;
@@ -36,6 +39,7 @@ use function stream_set_blocking;
 use function stream_set_timeout;
 use function stream_socket_enable_crypto;
 use function stream_socket_shutdown;
+use function strlen;
 
 /**
  * Reads and writes one connection with calls that block until they are done.
@@ -49,6 +53,7 @@ use function stream_socket_shutdown;
 class BlockingConnectionIo implements ConnectionIoInterface
 {
     use SelectsReadable;
+    use ThrowsWriteError;
 
     private const MICROSECONDS_PER_SECOND = 1_000_000;
 
@@ -114,7 +119,7 @@ class BlockingConnectionIo implements ConnectionIoInterface
         $stream = $this->getStream();
 
         if ($timeout <= 0) {
-            @fwrite(
+            $this->writeWithinReadTimeout(
                 $stream,
                 $data,
             );
@@ -182,6 +187,36 @@ class BlockingConnectionIo implements ConnectionIoInterface
             : fclose($stream);
         $this->stream = null;
         $this->isEncrypted = false;
+    }
+
+    /**
+     * The read timeout also ends a blocking write, which then returns with only part of the data sent.
+     *
+     * @param resource $stream
+     * @throws WriteTimeoutException|ConnectionException
+     */
+    private function writeWithinReadTimeout(
+        $stream,
+        string $data,
+    ): void {
+        error_clear_last();
+        $written = @fwrite(
+            $stream,
+            $data,
+        );
+        if ($written === strlen($data)) {
+            return;
+        }
+        if (!is_resource($stream) || !stream_get_meta_data($stream)['timed_out']) {
+            $this->throwWriteError();
+        }
+
+        $this->restoreReadTimeout();
+
+        throw new WriteTimeoutException(sprintf(
+            'The peer did not take the data within the read timeout of %d seconds.',
+            $this->options->getTimeoutRead(),
+        ));
     }
 
     /**
@@ -303,6 +338,8 @@ class BlockingConnectionIo implements ConnectionIoInterface
         // A blocking read yields no bytes on either a peer disconnect (feof, empty string) or a read timeout
         // (false). Only the timeout case sets the timed_out meta flag, which distinguishes the two.
         if (($data === '' || $data === false) && $this->hasReadTimedOut($stream, $deadline)) {
+            $this->restoreReadTimeout();
+
             throw $deadline->exceeded();
         }
 
@@ -502,11 +539,19 @@ class BlockingConnectionIo implements ConnectionIoInterface
         );
     }
 
+    /**
+     * Also clears the flag of a timeout that passed, which PHP would still report for a later failure.
+     */
     private function restoreReadTimeout(): void
     {
+        $timeout = $this->options->getTimeoutRead();
+
+        // A timeout of zero ends a write once the socket is full, unlike a negative one.
         stream_set_timeout(
             $this->getStream(),
-            $this->options->getTimeoutRead(),
+            $timeout > 0
+                ? $timeout
+                : -1,
         );
     }
 

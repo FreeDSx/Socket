@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace Tests\Integration\FreeDSx\Socket;
 
+use FreeDSx\Socket\Exception\ConnectionException;
+use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\SocketServerOptions;
 use PHPUnit\Framework\TestCase;
@@ -73,6 +75,42 @@ final class TlsReadTimeoutTest extends TestCase
         self::assertLessThan(
             3.0,
             $elapsed,
+        );
+    }
+
+    public function test_a_write_that_fails_after_an_idle_timeout_is_not_reported_as_a_timeout(): void
+    {
+        $server = $this->bindTlsServer((new SocketServerOptions())->setIdleTimeout(1));
+        $client = PartialTlsRecordClient::start(
+            $this->port,
+            0.3,
+        );
+        $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+        $caught = [];
+
+        try {
+            $connection->read();
+        } catch (ConnectionException $e) {
+            $caught[] = $e::class;
+        }
+        $client->stop();
+
+        try {
+            for ($i = 0; $i < 100; $i++) {
+                $connection->write('data');
+                usleep(1_000);
+            }
+        } catch (ConnectionException $e) {
+            $caught[] = $e::class;
+        }
+        $server->close();
+
+        self::assertSame(
+            [
+                IdleTimeoutException::class,
+                ConnectionException::class,
+            ],
+            $caught,
         );
     }
 
