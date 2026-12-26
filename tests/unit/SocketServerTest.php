@@ -27,10 +27,10 @@ use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
-use Tests\Support\FreeDSx\Socket\ExhaustsDescriptors;
-use Tests\Support\FreeDSx\Socket\HoldsDescriptorsPastSelect;
-use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
-use Tests\Support\FreeDSx\Socket\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Limits\ExhaustsDescriptors;
+use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresUnixTransport;
 use Tests\Support\FreeDSx\Socket\Tls\GeneratesCertificates;
 use Throwable;
 

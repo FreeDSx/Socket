@@ -24,9 +24,9 @@ use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Swoole\Coroutine;
 use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
-use Tests\Support\FreeDSx\Socket\ExhaustsDescriptors;
-use Tests\Support\FreeDSx\Socket\HoldsDescriptorsPastSelect;
-use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\Limits\ExhaustsDescriptors;
+use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
 
 final class DatagramServerTest extends TestCase
 {

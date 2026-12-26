@@ -30,7 +30,7 @@ interface SocketInterface
      * Waits for bytes, returning false once the peer has closed.
      *
      * @param float|null $timeout The most seconds the read may take when shorter than the read timeout.
-     * @throws ConnectionException when the socket is not connected.
+     * @throws ConnectionException when the socket is not connected or cannot be waited on.
      * @throws IdleTimeoutException when the read makes no progress within the configured read timeout.
      * @throws ReadTimeoutException when the read does not complete within the timeout given for it.
      */

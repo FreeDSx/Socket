@@ -15,9 +15,11 @@ namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\SocketServerOptions;
+use Tests\Support\FreeDSx\Socket\FindsFreePort;
 
 trait ServesTls
 {
+    use FindsFreePort;
     use GeneratesCertificates;
 
     private int $port = 0;
@@ -25,6 +27,11 @@ trait ServesTls
     private string $certFile = '';
 
     private string $keyFile = '';
+
+    /**
+     * @var list<string>
+     */
+    private array $tlsFiles = [];
 
     /**
      * Picks a free port and writes a fresh certificate and key, skipping without the openssl extension.
@@ -35,25 +42,33 @@ trait ServesTls
             self::markTestSkipped('The openssl extension is required.');
         }
         $this->port = self::freePort();
-        [$certificate, $key] = $this->generateCertificate();
-        $this->certFile = $this->tempFile();
-        $this->keyFile = $this->tempFile();
+        [$this->certFile, $this->keyFile] = $this->writeCertificate('peer.test');
+    }
+
+    /**
+     * @return array{string, string} The files of the certificate and its key.
+     */
+    private function writeCertificate(string $commonName): array
+    {
+        [$certificate, $key] = $this->generateCertificate($commonName);
+        $certFile = $this->tempFile();
+        $keyFile = $this->tempFile();
         openssl_x509_export_to_file(
             $certificate,
-            $this->certFile,
+            $certFile,
         );
         openssl_pkey_export_to_file(
             $key,
-            $this->keyFile,
+            $keyFile,
         );
+
+        return [$certFile, $keyFile];
     }
 
     private function removeTlsFiles(): void
     {
-        foreach ([$this->certFile, $this->keyFile] as $file) {
-            if ($file !== '') {
-                @unlink($file);
-            }
+        foreach ($this->tlsFiles as $file) {
+            @unlink($file);
         }
     }
 
@@ -89,30 +104,8 @@ trait ServesTls
             self::fail('Unable to create a temporary file.');
         }
 
+        $this->tlsFiles[] = $file;
+
         return $file;
-    }
-
-    private static function freePort(): int
-    {
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
-        if ($probe === false) {
-            self::fail('Unable to find a free port.');
-        }
-        $name = stream_socket_get_name(
-            $probe,
-            false,
-        );
-        fclose($probe);
-        if ($name === false) {
-            self::fail('Unable to read the free port.');
-        }
-
-        return (int) substr(
-            $name,
-            (int) strrpos(
-                $name,
-                ':',
-            ) + 1,
-        );
     }
 }

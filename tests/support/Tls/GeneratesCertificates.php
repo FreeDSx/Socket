@@ -22,7 +22,7 @@ trait GeneratesCertificates
     /**
      * @return array{0: OpenSSLCertificate, 1: OpenSSLAsymmetricKey}
      */
-    private function generateCertificate(): array
+    private function generateCertificate(string $commonName = 'peer.test'): array
     {
         $key = openssl_pkey_new(['private_key_bits' => 2048]);
         if (!$key instanceof OpenSSLAsymmetricKey) {
@@ -31,7 +31,7 @@ trait GeneratesCertificates
 
         // The key is taken by reference, and both are narrowed again after the call.
         $csr = openssl_csr_new(
-            ['commonName' => 'peer.test'],
+            ['commonName' => $commonName],
             $key,
         );
         if (!$csr instanceof OpenSSLCertificateSigningRequest || !$key instanceof OpenSSLAsymmetricKey) {

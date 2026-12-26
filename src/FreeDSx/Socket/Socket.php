@@ -16,12 +16,9 @@ namespace FreeDSx\Socket;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Io\ConnectionIoInterface;
 use FreeDSx\Socket\Tls\Certificate;
-use OpenSSLCertificate;
 
-use function is_array;
 use function is_string;
 use function stream_context_create;
-use function stream_context_get_options;
 use function stream_socket_get_name;
 
 /**
@@ -32,11 +29,6 @@ use function stream_socket_get_name;
 class Socket implements SocketInterface
 {
     private ?SocketAddress $peerAddress = null;
-
-    /**
-     * @var resource|null
-     */
-    private $socket;
 
     private ?ConnectionIoInterface $connection = null;
 
@@ -71,18 +63,7 @@ class Socket implements SocketInterface
 
     public function isConnected(): bool
     {
-        if ($this->socket === null) {
-            return false;
-        }
-
-        // Slight optimization. The feof() method should be more accurate and unix socket should be less likely.
-        // In PHP 8.2 feof is not accurate for checking a UNIX socket.
-        if ($this->options->getTransport() !== Transport::Unix) {
-            return !@\feof($this->socket);
-        }
-
-        // The is_resource() function will also check if a resource is connected or not.
-        return \is_resource($this->socket);
+        return $this->connection?->isConnected() ?? false;
     }
 
     public function isEncrypted(): bool
@@ -97,25 +78,13 @@ class Socket implements SocketInterface
 
     public function getPeerCertificate(): ?Certificate
     {
-        if ($this->socket === null) {
-            return null;
-        }
-
-        $ssl = stream_context_get_options($this->socket)['ssl'] ?? null;
-        $peer = is_array($ssl)
-            ? ($ssl['peer_certificate'] ?? null)
-            : null;
-
-        return $peer instanceof OpenSSLCertificate
-            ? Certificate::fromX509($peer)
-            : null;
+        return $this->connection?->getPeerCertificate();
     }
 
     public function close(bool $shutdown = true): static
     {
         $this->connection?->close($shutdown);
         $this->connection = null;
-        $this->socket = null;
 
         return $this;
     }
@@ -220,7 +189,6 @@ class Socket implements SocketInterface
      */
     private function attach($stream): void
     {
-        $this->socket = $stream;
         $this->peerAddress = $this->peerAddressOf($stream);
         $this->connection = $this->options->getIo()->attach(
             $stream,

@@ -22,6 +22,9 @@ use FreeDSx\Socket\Timeout\PollBackoff;
 use FreeDSx\Socket\Timeout\ReadDeadline;
 use FreeDSx\Socket\Timeout\ThrowsWriteError;
 use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
+use FreeDSx\Socket\Tls\Certificate;
+use FreeDSx\Socket\Tls\PeerCertificate;
+use FreeDSx\Socket\Transport;
 
 use function error_clear_last;
 use function error_get_last;
@@ -76,6 +79,8 @@ class BlockingConnectionIo implements ConnectionIoInterface
 
     private bool $isEncrypted;
 
+    private ?Certificate $peerCertificate;
+
     private bool $skippedLastWait = false;
 
     /**
@@ -88,6 +93,9 @@ class BlockingConnectionIo implements ConnectionIoInterface
     ) {
         $this->stream = $stream;
         $this->isEncrypted = $options->isUseSsl();
+        $this->peerCertificate = $this->isEncrypted
+            ? PeerCertificate::captured($stream)
+            : null;
         $this->restoreReadTimeout();
     }
 
@@ -140,6 +148,7 @@ class BlockingConnectionIo implements ConnectionIoInterface
     public function encrypt(bool $encrypt): void
     {
         $stream = $this->getStream();
+        PeerCertificate::forget($stream);
 
         stream_set_blocking(
             $stream,
@@ -169,11 +178,29 @@ class BlockingConnectionIo implements ConnectionIoInterface
             ));
         }
         $this->isEncrypted = $encrypt;
+        $this->peerCertificate = PeerCertificate::captured($stream);
     }
 
     public function isEncrypted(): bool
     {
         return $this->isEncrypted;
+    }
+
+    public function isConnected(): bool
+    {
+        if ($this->stream === null) {
+            return false;
+        }
+
+        // In PHP 8.2 feof is not accurate for checking a UNIX socket.
+        return $this->options->getTransport() === Transport::Unix
+            ? is_resource($this->stream)
+            : !@feof($this->stream);
+    }
+
+    public function getPeerCertificate(): ?Certificate
+    {
+        return $this->peerCertificate;
     }
 
     public function close(bool $shutdown): void

@@ -16,11 +16,12 @@ namespace FreeDSx\Socket\Io;
 use FreeDSx\Socket\Datagram\Datagram;
 use FreeDSx\Socket\Exception\AcceptException;
 use FreeDSx\Socket\Exception\ConnectionException;
-use FreeDSx\Socket\SocketAddress;
 use FreeDSx\Socket\SocketOptionsInterface;
 use FreeDSx\Socket\Timeout\BlockingSelectEnforcer;
 use FreeDSx\Socket\Timeout\PollBackoff;
 use FreeDSx\Socket\Timeout\WriteTimeoutEnforcerInterface;
+use FreeDSx\Socket\Tls\Certificate;
+use FreeDSx\Socket\Tls\PeerCertificate;
 use FreeDSx\Socket\Transport;
 
 use function class_exists;
@@ -28,7 +29,6 @@ use function error_clear_last;
 use function error_get_last;
 use function fclose;
 use function is_resource;
-use function is_string;
 use function microtime;
 use function min;
 use function sprintf;
@@ -36,7 +36,6 @@ use function stream_set_blocking;
 use function stream_set_timeout;
 use function stream_socket_accept;
 use function stream_socket_client;
-use function stream_socket_recvfrom;
 use function stream_socket_shutdown;
 
 /**
@@ -48,6 +47,7 @@ use function stream_socket_shutdown;
  */
 final readonly class BlockingIo implements IoInterface
 {
+    use ReceivesDatagrams;
     use SelectsReadable;
 
     /**
@@ -112,10 +112,14 @@ final readonly class BlockingIo implements IoInterface
     /**
      * Loads what an accept or receive needs up front, since it may have no descriptor left to load it with.
      */
-    public function prepareListener($listener): void
-    {
+    public function prepareListener(
+        $listener,
+        SocketOptionsInterface $options,
+    ): void {
         class_exists(AcceptException::class);
         class_exists(BlockingConnectionIo::class);
+        class_exists(Certificate::class);
+        class_exists(PeerCertificate::class);
         class_exists(PollBackoff::class);
     }
 
@@ -126,6 +130,7 @@ final readonly class BlockingIo implements IoInterface
         $listener,
         ?float $timeout,
     ) {
+        PeerCertificate::forget($listener);
         $wait = self::cappedWait($timeout);
         $ready = self::selectReadable(
             $listener,
@@ -252,8 +257,6 @@ final readonly class BlockingIo implements IoInterface
     }
 
     /**
-     * Returns null when the datagram that was waiting is gone, such as to another process.
-     *
      * @param resource $listener
      * @param positive-int $length
      */
@@ -272,22 +275,9 @@ final readonly class BlockingIo implements IoInterface
             self::RECEIVE_WAIT_MICROSECONDS,
         );
 
-        $sender = null;
-        $data = stream_socket_recvfrom(
+        return self::receiveDatagram(
             $listener,
             $length,
-            0,
-            $sender,
-        );
-        if ($data === false) {
-            return null;
-        }
-
-        return new Datagram(
-            $data,
-            is_string($sender)
-                ? SocketAddress::tryFromName($sender)
-                : null,
         );
     }
 

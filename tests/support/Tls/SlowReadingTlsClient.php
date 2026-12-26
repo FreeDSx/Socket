@@ -38,11 +38,15 @@ final class SlowReadingTlsClient
     public static function start(
         int $port,
         float $delay,
+        string $certFile = '',
+        string $keyFile = '',
     ): self {
         [$process, $pipes] = self::startProcess(
             [
                 $port,
                 $delay,
+                $certFile,
+                $keyFile,
             ],
             [1 => ['pipe', 'w']],
         );
@@ -71,7 +75,15 @@ final class SlowReadingTlsClient
     public static function run(
         int $port,
         float $delay,
+        string $certFile,
+        string $keyFile,
     ): void {
+        $certificate = $certFile === ''
+            ? []
+            : [
+                'local_cert' => $certFile,
+                'local_pk' => $keyFile,
+            ];
         $client = stream_socket_client(
             'ssl://127.0.0.1:' . $port,
             $errorNumber,
@@ -82,6 +94,7 @@ final class SlowReadingTlsClient
                 'ssl' => [
                     'verify_peer' => false,
                     'verify_peer_name' => false,
+                    ...$certificate,
                 ],
             ]),
         );

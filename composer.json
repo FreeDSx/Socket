@@ -19,6 +19,7 @@
   },
   "require-dev": {
     "freedsx/asn1": ">=0.4, <1.0",
+    "freedsx/event-loop": "dev-main",
     "phpunit/phpunit": "^11.5",
     "phpstan/phpstan": "^2.0",
     "phpstan/phpstan-phpunit": "^2.0",
@@ -28,7 +29,8 @@
   "suggest": {
     "ext-openssl": "For SSL/TLS support.",
     "ext-swoole": "For the coroutine-aware SwooleTimerEnforcer write timeout strategy.",
-    "freedsx/asn1": "For ASN.1 based message queues."
+    "freedsx/asn1": "For ASN.1 based message queues.",
+    "freedsx/event-loop": "For serving many connections from one process with EventLoopIo."
   },
   "autoload": {
     "psr-4": {"FreeDSx\\Socket\\": "src/FreeDSx/Socket"}
@@ -53,7 +55,7 @@
       "@php -d xdebug.mode=off vendor/bin/phpunit --testsuite integration"
     ],
     "test-coverage": [
-      "@php -d xdebug.mode=coverage vendor/bin/phpunit --testsuite unit --coverage-clover=coverage.xml"
+      "@php -d xdebug.mode=coverage vendor/bin/phpunit --testsuite unit,integration --coverage-clover=coverage.xml"
     ],
     "analyse": [
       "phpstan analyse"
