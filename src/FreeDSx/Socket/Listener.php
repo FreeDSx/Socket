@@ -32,6 +32,8 @@ use function strtoupper;
  */
 class Listener
 {
+    private bool $isClosed = false;
+
     /**
      * @param resource $stream
      */
@@ -79,7 +81,10 @@ class Listener
             ));
         }
         $io = $options->getIo();
-        $io->prepareListener($stream);
+        $io->prepareListener(
+            $stream,
+            $options,
+        );
 
         return new self(
             $stream,
@@ -120,10 +125,21 @@ class Listener
      */
     public function close(bool $shutdown): void
     {
+        $this->isClosed = true;
         $this->io->closeListener(
             $this->stream,
             $shutdown,
         );
+    }
+
+    /**
+     * An event loop can hold on to a listener that it waited on.
+     */
+    public function __destruct()
+    {
+        if (!$this->isClosed) {
+            $this->close(shutdown: false);
+        }
     }
 
     private static function limitOf(float $timeout): ?float

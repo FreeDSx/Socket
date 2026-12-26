@@ -26,7 +26,7 @@ interface SocketServerInterface
      * Waits for a client, returning null when none arrives or at once when the server is closed.
      *
      * @param float $timeout The most seconds to wait, without limit when negative.
-     * @throws AcceptException when a waiting client cannot be accepted, which a caller should back off from.
+     * @throws AcceptException when a client cannot be waited for or accepted, which a caller should back off from.
      */
     public function accept(float $timeout = -1.0): ?SocketInterface;
 

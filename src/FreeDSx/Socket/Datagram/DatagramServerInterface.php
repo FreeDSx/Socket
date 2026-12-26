@@ -26,7 +26,7 @@ interface DatagramServerInterface
      * Waits for a datagram, returning null when none arrives or the wait ends early, which it can do even without a signal.
      *
      * @param float $timeout The most seconds to wait, without limit when negative.
-     * @throws ConnectionException when the server is closed.
+     * @throws ConnectionException when the server is closed or cannot be waited on.
      */
     public function receive(float $timeout = -1.0): ?Datagram;
 

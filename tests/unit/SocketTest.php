@@ -27,12 +27,12 @@ use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
-use Tests\Support\FreeDSx\Socket\BoundsRunawaySpins;
 use Tests\Support\FreeDSx\Socket\Coroutine\ReadiesAnotherCoroutine;
 use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
-use Tests\Support\FreeDSx\Socket\HoldsDescriptorsPastSelect;
-use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
-use Tests\Support\FreeDSx\Socket\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Limits\BoundsRunawaySpins;
+use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresUnixTransport;
 use Tests\Support\FreeDSx\Socket\Tls\GeneratesCertificates;
 use Throwable;
 
@@ -1029,7 +1029,10 @@ final class SocketTest extends TestCase
     {
         [$local] = $this->createSocketPair();
         stream_context_set_option($local, 'ssl', 'peer_certificate', $this->generateCertificate()[0]);
-        $subject = new Socket($local);
+        $subject = new Socket(
+            $local,
+            (new SocketOptions())->setUseSsl(true),
+        );
 
         $certificate = $subject->getPeerCertificate();
 

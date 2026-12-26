@@ -17,7 +17,7 @@ use FreeDSx\Socket\Exception\WriteTimeoutException;
 use FreeDSx\Socket\Timeout\SwooleTimerEnforcer;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
-use Tests\Support\FreeDSx\Socket\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
 use Throwable;
 
 final class SwooleTimerEnforcerTest extends TestCase

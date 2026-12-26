@@ -40,15 +40,19 @@ interface IoInterface
      * Readies a listener that was just bound, before the first accept or receive on it.
      *
      * @param resource $listener
+     * @throws ConnectionException when it cannot serve a listener with these options.
      */
-    public function prepareListener($listener): void;
+    public function prepareListener(
+        $listener,
+        SocketOptionsInterface $options,
+    ): void;
 
     /**
      * Waits up to the timeout in seconds for a client, or without limit when null, returning null when none arrives.
      *
      * @param resource $listener
      * @return resource|null
-     * @throws AcceptException when a waiting client cannot be accepted.
+     * @throws AcceptException when a waiting client cannot be accepted or it cannot wait on the listener.
      */
     public function accept(
         $listener,
@@ -60,6 +64,7 @@ interface IoInterface
      *
      * @param resource $listener
      * @param positive-int $length The most bytes to take, which has to fit the longest datagram expected.
+     * @throws AcceptException when it cannot wait on the listener.
      */
     public function receive(
         $listener,

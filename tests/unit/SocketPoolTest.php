@@ -18,7 +18,7 @@ use FreeDSx\Socket\SocketPool;
 use FreeDSx\Socket\SocketPoolOptions;
 use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\TestCase;
-use Tests\Support\FreeDSx\Socket\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresUnixTransport;
 
 final class SocketPoolTest extends TestCase
 {

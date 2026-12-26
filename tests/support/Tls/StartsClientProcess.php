@@ -22,7 +22,7 @@ trait StartsClientProcess
     /**
      * Calls the class's run() with the given arguments in a new PHP process with the given pipes.
      *
-     * @param list<int|float> $arguments
+     * @param list<int|float|string> $arguments
      * @param array<int, list<string>> $descriptors
      * @return array{resource, array<int, resource>}
      */
@@ -45,7 +45,7 @@ trait StartsClientProcess
                     implode(
                         ', ',
                         array_map(
-                            static fn(int|float $argument): string => var_export(
+                            static fn(int|float|string $argument): string => var_export(
                                 $argument,
                                 true,
                             ),
