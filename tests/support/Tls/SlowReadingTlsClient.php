@@ -14,13 +14,14 @@ declare(strict_types=1);
 namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
+use Tests\Support\FreeDSx\Socket\StartsProcess;
 
 /**
  * A TLS client in its own process that waits after its handshake, then reads until the server closes.
  */
 final class SlowReadingTlsClient
 {
-    use StartsClientProcess;
+    use StartsProcess;
 
     /**
      * @param resource $process

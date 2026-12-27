@@ -26,6 +26,7 @@ use FreeDSx\Socket\Tls\Certificate;
 use FreeDSx\Socket\Tls\PeerCertificate;
 use FreeDSx\Socket\Transport;
 
+use function extension_loaded;
 use function fclose;
 use function feof;
 use function fread;
@@ -67,6 +68,8 @@ class EventLoopConnectionIo implements ConnectionIoInterface
 
     private ?Certificate $peerCertificate;
 
+    private ?SendBuffer $sendBuffer;
+
     private bool $isAwaitingData = false;
 
     private bool $isWriting = false;
@@ -86,6 +89,10 @@ class EventLoopConnectionIo implements ConnectionIoInterface
         $this->isEncrypted = $options->isUseSsl() && $options->getTransport() === Transport::Tcp;
         $this->peerCertificate = $this->isEncrypted
             ? PeerCertificate::captured($stream)
+            : null;
+        // Connecting with TLS drops a first connection while its stream stays in use.
+        $this->sendBuffer = PHP_OS_FAMILY === 'Windows' && extension_loaded('sockets') && !$this->isEncrypted
+            ? SendBuffer::of($stream)
             : null;
         stream_set_blocking(
             $stream,
@@ -210,6 +217,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
     public function close(bool $shutdown): void
     {
         $stream = $this->getStream();
+        $this->makeRoomToSend();
         $this->stream = null;
         $this->isEncrypted = false;
         $this->loop->release($stream);
@@ -228,8 +236,22 @@ class EventLoopConnectionIo implements ConnectionIoInterface
     public function __destruct()
     {
         if ($this->stream !== null) {
+            $this->makeRoomToSend();
             $this->loop->release($this->stream);
         }
+    }
+
+    /**
+     * PHP on Windows stops every task for up to 500 ms when it closes a socket without room to send.
+     */
+    private function makeRoomToSend(): void
+    {
+        // The socket of a stream that was closed elsewhere can already belong to another connection.
+        if (is_resource($this->stream)) {
+            $this->sendBuffer?->raiseLimit();
+        }
+        // It keeps the stream open.
+        $this->sendBuffer = null;
     }
 
     /**

@@ -11,29 +11,32 @@ declare(strict_types=1);
  * file that was distributed with this source code.
  */
 
-namespace Tests\Support\FreeDSx\Socket\Tls;
+namespace Tests\Support\FreeDSx\Socket;
 
 use RuntimeException;
 
-trait StartsClientProcess
+trait StartsProcess
 {
-    private const AUTOLOADER = __DIR__ . '/../../../vendor/autoload.php';
+    private const AUTOLOADER = __DIR__ . '/../../vendor/autoload.php';
 
     /**
      * Calls the class's run() with the given arguments in a new PHP process with the given pipes.
      *
      * @param list<int|float|string> $arguments
      * @param array<int, list<string>> $descriptors
+     * @param list<string> $phpOptions
      * @return array{resource, array<int, resource>}
      */
     private static function startProcess(
         array $arguments,
         array $descriptors,
+        array $phpOptions = [],
     ): array {
         $pipes = [];
         $process = proc_open(
             [
                 PHP_BINARY,
+                ...$phpOptions,
                 '-r',
                 sprintf(
                     'require %s; %s::run(%s);',
@@ -58,7 +61,7 @@ trait StartsClientProcess
             $pipes,
         );
         if (!is_resource($process) || count($pipes) !== count($descriptors)) {
-            throw new RuntimeException('Unable to start the client.');
+            throw new RuntimeException('Unable to start the process.');
         }
 
         return [

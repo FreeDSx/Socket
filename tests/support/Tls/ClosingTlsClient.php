@@ -14,13 +14,14 @@ declare(strict_types=1);
 namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
+use Tests\Support\FreeDSx\Socket\StartsProcess;
 
 /**
  * A TLS client in its own process that closes its connection as soon as the handshake completes.
  */
 final class ClosingTlsClient
 {
-    use StartsClientProcess;
+    use StartsProcess;
 
     /**
      * @param resource $process

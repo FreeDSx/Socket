@@ -20,6 +20,7 @@ use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Io\EventLoopIo;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketServer;
+use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
@@ -28,6 +29,7 @@ use Tests\Support\FreeDSx\Socket\Limits\ExhaustsDescriptors;
 use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Platform\ServerWithoutExtensions;
 
 final class EventLoopIoTest extends TestCase
 {
@@ -184,6 +186,16 @@ final class EventLoopIoTest extends TestCase
                 $this->serverOptions()->setUseSsl(true),
             );
         });
+    }
+
+    public function test_only_a_server_on_windows_needs_the_sockets_extension(): void
+    {
+        self::assertSame(
+            PHP_OS_FAMILY === 'Windows'
+                ? 'A server on an event loop needs the sockets extension on Windows.'
+                : ServerWithoutExtensions::STARTED,
+            ServerWithoutExtensions::start($this->port),
+        );
     }
 
     #[DataProvider('pollerProvider')]
@@ -382,12 +394,13 @@ final class EventLoopIoTest extends TestCase
     {
         $this->useLoop($poller);
         $this->runInLoop(function (): void {
+            $port = self::freePort(Transport::Udp);
             $peer = stream_socket_server(
-                'udp://127.0.0.1:' . $this->port,
+                'udp://127.0.0.1:' . $port,
                 flags: STREAM_SERVER_BIND,
             );
             self::assertNotFalse($peer);
-            $client = $this->connectOverUdp($this->port);
+            $client = $this->connectOverUdp($port);
             $client->write('request');
             stream_socket_recvfrom(
                 $peer,
@@ -424,12 +437,13 @@ final class EventLoopIoTest extends TestCase
     {
         $this->useLoop($poller);
         $this->runInLoop(function (): void {
+            $port = self::freePort(Transport::Udp);
             $peer = stream_socket_server(
-                'udp://127.0.0.1:' . $this->port,
+                'udp://127.0.0.1:' . $port,
                 flags: STREAM_SERVER_BIND,
             );
             self::assertNotFalse($peer);
-            $client = $this->connectOverUdp($this->port);
+            $client = $this->connectOverUdp($port);
             $client->write('request');
             stream_socket_recvfrom(
                 $peer,
@@ -467,6 +481,8 @@ final class EventLoopIoTest extends TestCase
 
     private function bindDatagramServer(): DatagramServer
     {
+        $this->port = self::freePort(Transport::Udp);
+
         return DatagramServer::bind(
             '127.0.0.1',
             $this->port,

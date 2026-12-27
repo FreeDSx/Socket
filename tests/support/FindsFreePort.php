@@ -13,11 +13,21 @@ declare(strict_types=1);
 
 namespace Tests\Support\FreeDSx\Socket;
 
+use FreeDSx\Socket\Transport;
+
 trait FindsFreePort
 {
-    private static function freePort(): int
+    /**
+     * Windows can block a port for one transport only.
+     */
+    private static function freePort(Transport $transport = Transport::Tcp): int
     {
-        $probe = stream_socket_server('tcp://127.0.0.1:0');
+        $probe = stream_socket_server(
+            $transport->value . '://127.0.0.1:0',
+            flags: $transport === Transport::Udp
+                ? STREAM_SERVER_BIND
+                : STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
+        );
         if ($probe === false) {
             self::fail('Unable to find a free port.');
         }

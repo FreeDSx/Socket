@@ -68,6 +68,42 @@ trait ConnectsSockets
         return [$accepted, $client];
     }
 
+    /**
+     * @return array{resource, Socket, Socket} The stream of the server's end, the server's end and the client's.
+     */
+    private function connectOverStream(SocketServerOptions $serverOptions): array
+    {
+        $io = $serverOptions->getIo();
+        $port = self::freePort();
+        $listener = stream_socket_server(
+            'tcp://127.0.0.1:' . $port,
+            context: stream_context_create(['ssl' => $serverOptions->toStreamContextSslOptions()]),
+        );
+        self::assertIsResource($listener);
+        $io->prepareListener(
+            $listener,
+            $serverOptions,
+        );
+        $client = Socket::tcp(
+            '127.0.0.1',
+            $this->clientOptions()->setPort($port),
+        );
+        $stream = $io->accept(
+            $listener,
+            self::WAIT_SECONDS,
+        );
+        self::assertIsResource($stream);
+
+        return [
+            $stream,
+            new Socket(
+                $stream,
+                $serverOptions,
+            ),
+            $client,
+        ];
+    }
+
     private function encryptPair(
         Socket $server,
         Socket $client,
