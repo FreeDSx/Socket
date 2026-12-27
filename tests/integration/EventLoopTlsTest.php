@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace Tests\Integration\FreeDSx\Socket;
 
 use FreeDSx\EventLoop\Poller\PollerType;
+use FreeDSx\EventLoop\TaskGroup;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
@@ -338,19 +339,23 @@ final class EventLoopTlsTest extends TestCase
         $this->useLoop($poller);
         $this->runInLoop(function (): void {
             [$server, $client] = $this->connectPair();
-            $this->loop->spawn(static function () use ($server, $client): void {
-                $client->write('hello');
-                self::letDataArrive();
-
-                self::assertInstanceOf(
-                    ConnectionException::class,
-                    self::catchFrom(static fn() => $server->encrypt(true)),
-                );
+            $received = null;
+            $reader = new TaskGroup($this->loop);
+            $reader->spawn(static function () use ($server, &$received): void {
+                $received = $server->read();
             });
+            $this->loop->sleep(0.0);
+            $client->write('hello');
+            self::letDataArrive();
 
             self::assertSame(
+                'Another task is already reading from the socket.',
+                self::catchFrom(static fn() => $server->encrypt(true))?->getMessage(),
+            );
+            $reader->wait();
+            self::assertSame(
                 'hello',
-                $server->read(),
+                $received,
             );
         });
     }

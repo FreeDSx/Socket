@@ -22,6 +22,7 @@ use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\EventLoop\ConnectsSockets;
@@ -38,6 +39,8 @@ final class EventLoopIoTest extends TestCase
     use HoldsDescriptorsPastSelect;
     use RequiresNonWindows;
     use RequiresUnixTransport;
+
+    private const SHORTER_THAN_A_TURN = 5_000_000;
 
     private int $port;
 
@@ -98,6 +101,46 @@ final class EventLoopIoTest extends TestCase
     }
 
     #[DataProvider('pollerProvider')]
+    public function test_clients_that_are_there_already_are_accepted_in_one_turn(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            $server = $this->bindServer();
+            $clients = $this->connectFiveClients();
+            $started = hrtime(true);
+            $turns = $this->countTurnsDuring(static function () use ($server): void {
+                for ($i = 0; $i < 5; $i++) {
+                    self::assertNotNull($server->accept(self::WAIT_SECONDS));
+                }
+            });
+
+            // A slow machine can need more than one turn.
+            self::assertLessThanOrEqual(
+                1 + intdiv(
+                    hrtime(true) - $started,
+                    self::SHORTER_THAN_A_TURN,
+                ),
+                $turns,
+            );
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_accepts_that_never_have_to_wait_give_other_tasks_a_turn(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            $server = $this->bindServer();
+            $clients = $this->connectFiveClients();
+
+            self::assertGreaterThanOrEqual(
+                4,
+                $this->countTurnsBetween(static fn() => self::assertNotNull($server->accept(self::WAIT_SECONDS))),
+            );
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
     #[RunInSeparateProcess]
     public function test_an_accept_throws_while_no_descriptor_is_free_and_recovers_after(PollerType $poller): void
     {
@@ -117,6 +160,61 @@ final class EventLoopIoTest extends TestCase
                 $caught,
             );
             self::assertNotNull($server->accept(self::WAIT_SECONDS));
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    #[RunInSeparateProcess]
+    public function test_a_failed_accept_lets_the_other_tasks_run(PollerType $poller): void
+    {
+        $this->requireDescriptorLimits();
+
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            $server = $this->bindServer();
+            $droppedOnMacOs = stream_socket_client('tcp://127.0.0.1:' . $this->port);
+            $waiting = stream_socket_client('tcp://127.0.0.1:' . $this->port);
+            $hasRun = false;
+            $this->loop->spawn(static function () use (&$hasRun): void {
+                $hasRun = true;
+            });
+            $this->withoutFreeDescriptors(
+                static fn() => self::catchFrom(static fn() => $server->accept(self::WAIT_SECONDS)),
+            );
+
+            self::assertTrue($hasRun);
+        });
+    }
+
+    #[RequiresPhp('>= 8.6')]
+    #[RunInSeparateProcess]
+    public function test_an_accept_past_what_select_can_watch_shows_the_application_no_warning(): void
+    {
+        $this->requireNonWindows('Windows select has no descriptor number limit.');
+
+        $this->useLoop(PollerType::Native);
+        $this->runInLoop(function (): void {
+            $held = $this->holdDescriptorsPastSelect();
+            $server = $this->bindServer();
+            $client = stream_socket_client('tcp://127.0.0.1:' . $this->port);
+            $warnings = [];
+            set_error_handler(static function (
+                int $level,
+                string $message,
+            ) use (&$warnings): bool {
+                $warnings[] = $message;
+
+                return true;
+            });
+            $accepted = $server->accept(self::WAIT_SECONDS);
+            restore_error_handler();
+            $this->releaseDescriptors($held);
+
+            self::assertNotNull($accepted);
+            self::assertSame(
+                [],
+                $warnings,
+            );
         });
     }
 
@@ -378,6 +476,30 @@ final class EventLoopIoTest extends TestCase
     }
 
     #[DataProvider('pollerProvider')]
+    public function test_other_tasks_run_between_datagrams_that_are_there_already(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            $server = $this->bindDatagramServer();
+            $client = $this->connectOverUdp($this->port);
+            for ($i = 0; $i < 5; $i++) {
+                $client->write('trap');
+            }
+
+            $turns = $this->countTurnsDuring(static function () use ($server): void {
+                for ($i = 0; $i < 5; $i++) {
+                    self::assertNotNull($server->receive(self::WAIT_SECONDS));
+                }
+            });
+
+            self::assertGreaterThanOrEqual(
+                4,
+                $turns,
+            );
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
     public function test_a_waiting_receive_returns_null_when_another_task_closes_the_server(PollerType $poller): void
     {
         $this->useLoop($poller);
@@ -468,6 +590,21 @@ final class EventLoopIoTest extends TestCase
                 $client->read(),
             );
         });
+    }
+
+    /**
+     * @return list<resource>
+     */
+    private function connectFiveClients(): array
+    {
+        $clients = [];
+        for ($i = 0; $i < 5; $i++) {
+            $client = stream_socket_client('tcp://127.0.0.1:' . $this->port);
+            self::assertNotFalse($client);
+            $clients[] = $client;
+        }
+
+        return $clients;
     }
 
     private function bindServer(): SocketServer

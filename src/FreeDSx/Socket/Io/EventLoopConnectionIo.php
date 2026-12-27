@@ -55,11 +55,6 @@ class EventLoopConnectionIo implements ConnectionIoInterface
     use SelectsReadable;
 
     /**
-     * How many reads and writes that do not wait can run before the other tasks get a turn.
-     */
-    private const CALLS_PER_TURN = 4;
-
-    /**
      * @var resource|null
      */
     private $stream;
@@ -73,8 +68,6 @@ class EventLoopConnectionIo implements ConnectionIoInterface
     private bool $isAwaitingData = false;
 
     private bool $isWriting = false;
-
-    private int $callsThisTurn = 0;
 
     /**
      * @param resource $stream
@@ -112,6 +105,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             $this->options->getTimeoutRead(),
             $timeout,
         );
+        $this->throwIfAwaitingData();
         $this->giveWay();
 
         while ($this->stream !== null) {
@@ -160,11 +154,12 @@ class EventLoopConnectionIo implements ConnectionIoInterface
         $stream = $this->getStream();
         $this->startWriting();
         try {
-            $this->giveWay();
             $this->writeAll(
                 $stream,
                 $data,
             );
+            // Giving way any earlier would hold back an answer that is ready.
+            $this->giveWay();
         } finally {
             $this->isWriting = false;
         }
@@ -505,7 +500,6 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             return false;
         }
 
-        $this->callsThisTurn = 0;
         $this->isAwaitingData = true;
         try {
             return $this->loop->awaitReadable(
@@ -535,7 +529,6 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             return false;
         }
 
-        $this->callsThisTurn = 0;
         try {
             return $this->loop->awaitWritable(
                 $stream,
@@ -550,15 +543,14 @@ class EventLoopConnectionIo implements ConnectionIoInterface
 
     private function giveWay(): void
     {
-        if (++$this->callsThisTurn <= self::CALLS_PER_TURN) {
+        if (!$this->loop->isTurnOver()) {
             return;
         }
 
-        $this->callsThisTurn = 1;
         try {
             $this->loop->sleep(0.0);
         } catch (EventLoopException) {
-            // Nothing waits for a turn outside of a task.
+            // A signal handler cannot wait.
         }
     }
 

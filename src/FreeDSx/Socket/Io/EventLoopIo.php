@@ -54,6 +54,7 @@ use function trim;
 final readonly class EventLoopIo implements IoInterface
 {
     use ReceivesDatagrams;
+    use SelectsReadable;
 
     /**
      * Autoloading fails once a process is out of file descriptors.
@@ -147,7 +148,8 @@ final readonly class EventLoopIo implements IoInterface
         $listener,
         ?float $timeout,
     ) {
-        if (!$this->awaitArrival($listener, $timeout)) {
+        // A wait for each client would let all of the other tasks run in between.
+        if (!$this->hasClientThisTurn($listener) && !$this->awaitArrival($listener, $timeout)) {
             return null;
         }
 
@@ -383,6 +385,26 @@ final readonly class EventLoopIo implements IoInterface
         }
 
         return false;
+    }
+
+    /**
+     * @param resource $listener
+     */
+    private function hasClientThisTurn($listener): bool
+    {
+        if ($this->loop->isTurnOver()) {
+            return false;
+        }
+
+        $ready = (new ErrorCapture())->run(
+            'stream_select',
+            static fn(): int|false => self::selectReadable(
+                $listener,
+                0.0,
+            ),
+        );
+
+        return $ready === 1;
     }
 
     /**
