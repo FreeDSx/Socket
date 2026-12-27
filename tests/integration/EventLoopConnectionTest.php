@@ -152,9 +152,9 @@ final class EventLoopConnectionTest extends TestCase
                 '',
                 $server->readAvailable(),
             );
-            self::assertInstanceOf(
-                ConnectionException::class,
-                self::catchFrom(static fn() => $server->read()),
+            self::assertSame(
+                'Another task is already reading from the socket.',
+                self::catchFrom(static fn() => $server->read())?->getMessage(),
             );
             $reader->wait();
             self::assertSame(
@@ -302,15 +302,12 @@ final class EventLoopConnectionTest extends TestCase
         $this->useLoop($poller);
         $this->runInLoop(function (): void {
             [$server, $client] = $this->connectPair($this->serverOptions()->setBufferSize(1));
-            $client->write(str_repeat(
-                'x',
-                20,
-            ));
+            $client->write('hello');
             self::letDataArrive();
 
             self::assertGreaterThanOrEqual(
                 4,
-                $this->countTurnsDuring(static fn() => $server->read()),
+                $this->countTurnsBetween(static fn() => $server->read()),
             );
         });
     }
@@ -324,14 +321,29 @@ final class EventLoopConnectionTest extends TestCase
 
             self::assertGreaterThanOrEqual(
                 4,
-                $this->countTurnsDuring(static fn() => $server->write('x')),
+                $this->countTurnsBetween(static fn() => $server->write('x')),
             );
             $server->close();
             self::assertSame(
-                str_repeat(
-                    'x',
-                    20,
-                ),
+                'xxxxx',
+                self::readUntilClosed($client),
+            );
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_data_goes_out_before_the_other_tasks_get_a_turn(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            [$server, $client] = $this->connectPair();
+            $this->loop->spawn(static fn() => $server->close());
+            $this->useUpTurn();
+
+            $server->write('hello');
+
+            self::assertSame(
+                'hello',
                 self::readUntilClosed($client),
             );
         });
@@ -441,25 +453,5 @@ final class EventLoopConnectionTest extends TestCase
                 strlen(self::readUntilClosed($client)),
             );
         });
-    }
-
-    /**
-     * Counts how often another task runs during 20 of these calls.
-     */
-    private function countTurnsDuring(Closure $call): int
-    {
-        $calls = new TaskGroup($this->loop);
-        $calls->spawn(static function () use ($call): void {
-            for ($i = 0; $i < 20; $i++) {
-                $call();
-            }
-        });
-
-        $turns = 0;
-        while (!$calls->wait(0.0)) {
-            $turns++;
-        }
-
-        return $turns;
     }
 }

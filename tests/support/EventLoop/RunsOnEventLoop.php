@@ -63,6 +63,46 @@ trait RunsOnEventLoop
         });
     }
 
+    /**
+     * Gives up after a second.
+     */
+    private function useUpTurn(): void
+    {
+        $started = hrtime(true);
+        while (!$this->loop->isTurnOver() && hrtime(true) - $started < 1_000_000_000) {
+            continue;
+        }
+    }
+
+    /**
+     * Counts how often another task runs during this call.
+     */
+    private function countTurnsDuring(Closure $call): int
+    {
+        $calls = new TaskGroup($this->loop);
+        $calls->spawn($call);
+
+        $turns = 0;
+        while (!$calls->wait(0.0)) {
+            $turns++;
+        }
+
+        return $turns;
+    }
+
+    /**
+     * Counts how often another task runs during five of these calls with a whole turn between them.
+     */
+    private function countTurnsBetween(Closure $call): int
+    {
+        return $this->countTurnsDuring(function () use ($call): void {
+            for ($i = 0; $i < 5; $i++) {
+                $call();
+                $this->useUpTurn();
+            }
+        });
+    }
+
     private function serverOptions(): SocketServerOptions
     {
         return (new SocketServerOptions())
