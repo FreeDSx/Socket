@@ -24,12 +24,16 @@ use FreeDSx\Socket\Exception\WriteTimeoutException;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\EventLoop\ConnectsSockets;
+use Tests\Support\FreeDSx\Socket\Limits\FillsSendBuffer;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresWindows;
 
 final class EventLoopConnectionTest extends TestCase
 {
     use ConnectsSockets;
+    use FillsSendBuffer;
     use RequiresNonWindows;
+    use RequiresWindows;
 
     private const LARGE_WRITE = 8 * 1024 * 1024;
 
@@ -386,6 +390,56 @@ final class EventLoopConnectionTest extends TestCase
             unset($server);
 
             self::assertFalse($client->read());
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_a_closed_connection_has_room_to_send_while_the_peer_does_not_read(PollerType $poller): void
+    {
+        $this->requireWindows('Only PHP on Windows waits for room to send.');
+
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            [$stream, $server, $client] = $this->connectOverStream($this->serverOptions());
+            self::fillSendBuffer($stream);
+
+            $server->close();
+
+            self::assertTrue(self::hasRoomToSend($stream));
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_a_dropped_connection_has_room_to_send_while_the_peer_does_not_read(PollerType $poller): void
+    {
+        $this->requireWindows('Only PHP on Windows waits for room to send.');
+
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            [$stream, $server, $client] = $this->connectOverStream($this->serverOptions());
+            self::fillSendBuffer($stream);
+
+            unset($server);
+
+            self::assertTrue(self::hasRoomToSend($stream));
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_a_peer_that_reads_after_the_close_still_gets_everything(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            [$stream, $server, $client] = $this->connectOverStream($this->serverOptions());
+            $sent = self::fillSendBuffer($stream);
+
+            $server->close();
+            unset($stream);
+
+            self::assertSame(
+                $sent,
+                strlen(self::readUntilClosed($client)),
+            );
         });
     }
 

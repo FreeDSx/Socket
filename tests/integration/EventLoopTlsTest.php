@@ -24,11 +24,15 @@ use FreeDSx\Socket\SocketServer;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\EventLoop\ConnectsSockets;
+use Tests\Support\FreeDSx\Socket\Limits\FillsSendBuffer;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresWindows;
 use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 
 final class EventLoopTlsTest extends TestCase
 {
     use ConnectsSockets;
+    use FillsSendBuffer;
+    use RequiresWindows;
     use ServesTls;
 
     private const LARGE_WRITE = 8 * 1024 * 1024;
@@ -62,6 +66,30 @@ final class EventLoopTlsTest extends TestCase
             $this->loop->sleep(0.02);
 
             self::assertTrue($data === self::readUntilClosed($client));
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_a_closed_connection_has_room_to_send_while_the_peer_does_not_read(PollerType $poller): void
+    {
+        $this->requireWindows('Only PHP on Windows waits for room to send.');
+
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            [$stream, $server, $client] = $this->connectOverStream(
+                $this->serverOptions()
+                    ->setSslCert($this->certFile)
+                    ->setSslCertKey($this->keyFile),
+            );
+            $this->encryptPair(
+                $server,
+                $client,
+            );
+            self::fillSendBuffer($stream);
+
+            $server->close();
+
+            self::assertTrue(self::hasRoomToSend($stream));
         });
     }
 
@@ -361,6 +389,33 @@ final class EventLoopTlsTest extends TestCase
             self::assertSame(
                 'hello',
                 $client->read(),
+            );
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
+    public function test_a_client_with_tls_from_the_start_throws_when_the_server_stops_reading(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            $server = $this->bindServerForDeferredTls($this->serverOptions());
+            $peer = null;
+            $this->loop->spawn(static function () use ($server, &$peer): void {
+                $peer = $server->accept(self::WAIT_SECONDS)?->encrypt(true);
+            });
+            $client = Socket::tcp(
+                '127.0.0.1',
+                $this->verifyingOptions()
+                    ->setSslPeerName('peer.test')
+                    ->setTimeoutWrite(1),
+            );
+
+            self::assertInstanceOf(
+                WriteTimeoutException::class,
+                self::catchFrom(static fn() => $client->write(str_repeat(
+                    'x',
+                    self::LARGE_WRITE,
+                ))),
             );
         });
     }

@@ -28,6 +28,7 @@
   },
   "suggest": {
     "ext-openssl": "For SSL/TLS support.",
+    "ext-sockets": "For a server on Windows that uses EventLoopIo.",
     "ext-swoole": "For the coroutine-aware SwooleTimerEnforcer write timeout strategy.",
     "freedsx/asn1": "For ASN.1 based message queues.",
     "freedsx/event-loop": "For serving many connections from one process with EventLoopIo."

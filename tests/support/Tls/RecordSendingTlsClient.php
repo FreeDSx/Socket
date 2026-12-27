@@ -14,13 +14,14 @@ declare(strict_types=1);
 namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
+use Tests\Support\FreeDSx\Socket\StartsProcess;
 
 /**
  * A TLS client in its own process that sends a number of records as soon as its handshake completes.
  */
 final class RecordSendingTlsClient
 {
-    use StartsClientProcess;
+    use StartsProcess;
 
     private const SENT = 'sent';
 

@@ -14,13 +14,14 @@ declare(strict_types=1);
 namespace Tests\Support\FreeDSx\Socket\Tls;
 
 use RuntimeException;
+use Tests\Support\FreeDSx\Socket\StartsProcess;
 
 /**
  * A TLS client in its own process that sends only the start of a record.
  */
 final class PartialTlsRecordClient
 {
-    use StartsClientProcess;
+    use StartsProcess;
 
     /**
      * A record header that announces more bytes than ever follow it.

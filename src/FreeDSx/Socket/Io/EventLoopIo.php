@@ -31,6 +31,7 @@ use FreeDSx\Socket\Tls\PeerCertificate;
 use FreeDSx\Socket\Transport;
 
 use function class_exists;
+use function extension_loaded;
 use function fclose;
 use function filter_var;
 use function gethostbynamel;
@@ -68,6 +69,7 @@ final readonly class EventLoopIo implements IoInterface
         PollBackoff::class,
         ReadDeadline::class,
         ReadTimeoutException::class,
+        SendBuffer::class,
         WriteTimeoutException::class,
     ];
 
@@ -121,10 +123,8 @@ final readonly class EventLoopIo implements IoInterface
         $listener,
         SocketOptionsInterface $options,
     ): void {
-        if ($options->getTransport() === Transport::Tcp && $options->isUseSsl()) {
-            throw new ConnectionException(
-                'A server on an event loop cannot use SSL while accepting. Encrypt each client after it is accepted.',
-            );
+        if ($options->getTransport() === Transport::Tcp) {
+            self::throwIfUnableToServe($options);
         }
 
         stream_set_blocking(
@@ -212,6 +212,22 @@ final readonly class EventLoopIo implements IoInterface
             $options,
             $this->loop,
         );
+    }
+
+    /**
+     * @throws ConnectionException
+     */
+    private static function throwIfUnableToServe(SocketOptionsInterface $options): void
+    {
+        if ($options->isUseSsl()) {
+            throw new ConnectionException(
+                'A server on an event loop cannot use SSL while accepting. Encrypt each client after it is accepted.',
+            );
+        }
+        // Closing a client that does not read would stop every other client for a while.
+        if (PHP_OS_FAMILY === 'Windows' && !extension_loaded('sockets')) {
+            throw new ConnectionException('A server on an event loop needs the sockets extension on Windows.');
+        }
     }
 
     /**
