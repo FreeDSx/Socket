@@ -79,6 +79,18 @@ final class RecordSendingTlsClient
     }
 
     /**
+     * Ends the client without letting it say goodbye on its connection.
+     */
+    public function kill(): void
+    {
+        proc_terminate(
+            $this->process,
+            9,
+        );
+        $this->stop();
+    }
+
+    /**
      * Ends the client by closing the input it holds its connection open on.
      */
     public function stop(): void
