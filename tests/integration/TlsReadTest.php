@@ -14,17 +14,24 @@ declare(strict_types=1);
 namespace Tests\Integration\FreeDSx\Socket;
 
 use FreeDSx\Socket\SocketServerOptions;
+use PHPUnit\Framework\Attributes\RunInSeparateProcess;
 use PHPUnit\Framework\TestCase;
 use RuntimeException;
 use Tests\Support\FreeDSx\Socket\Coroutine\ReadiesAnotherCoroutine;
 use Tests\Support\FreeDSx\Socket\Coroutine\RunsInCoroutine;
+use Tests\Support\FreeDSx\Socket\Limits\BoundsRunawaySpins;
+use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
 use Tests\Support\FreeDSx\Socket\Tls\RecordSendingTlsClient;
 use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 use Throwable;
 
 final class TlsReadTest extends TestCase
 {
+    use BoundsRunawaySpins;
+    use HoldsDescriptorsPastSelect;
     use ReadiesAnotherCoroutine;
+    use RequiresNonWindows;
     use RunsInCoroutine;
     use ServesTls;
 
@@ -70,6 +77,33 @@ final class TlsReadTest extends TestCase
             $client->stop();
             $server->close();
         }
+    }
+
+    public function test_a_read_from_a_tls_client_that_was_cut_off_shows_the_application_no_warning(): void
+    {
+        self::assertSame(
+            [false, []],
+            $this->readAfterTheClientIsCutOff(),
+        );
+    }
+
+    #[RunInSeparateProcess]
+    public function test_a_read_past_what_select_can_watch_from_a_cut_off_tls_client_shows_no_warning(): void
+    {
+        $this->requireNonWindows('Windows select has no descriptor number limit.');
+        $this->boundARunawaySpin();
+        $held = $this->holdDescriptorsPastSelect();
+
+        try {
+            $outcome = $this->readAfterTheClientIsCutOff();
+        } finally {
+            $this->releaseDescriptors($held);
+        }
+
+        self::assertSame(
+            [false, []],
+            $outcome,
+        );
     }
 
     public function test_the_second_tls_read_in_a_row_that_does_not_wait_gives_other_coroutines_a_turn(): void
@@ -126,5 +160,53 @@ final class TlsReadTest extends TestCase
             ],
             $outcome,
         );
+    }
+
+    /**
+     * @return array{string|false, list<string>} What the read returned and the warnings the application saw.
+     */
+    private function readAfterTheClientIsCutOff(): array
+    {
+        $server = $this->bindServerForDeferredTls((new SocketServerOptions())->setIdleTimeout(5));
+        $client = RecordSendingTlsClient::start(
+            $this->port,
+            0,
+            self::RECORD_SIZE,
+        );
+
+        try {
+            $connection = $server->accept(5.0) ?? throw new RuntimeException('The client did not connect.');
+            $connection->encrypt(true);
+            $client->awaitSent();
+            // Data the client never reads turns its end into a reset.
+            $connection->write('unread');
+        } finally {
+            $client->kill();
+        }
+
+        // The test runner hides warnings by lowering the level.
+        $reporting = error_reporting(E_ALL);
+        $warnings = [];
+        set_error_handler(static function (
+            int $level,
+            string $message,
+        ) use (&$warnings): bool {
+            if ((error_reporting() & $level) !== 0) {
+                $warnings[] = $message;
+            }
+
+            return true;
+        });
+
+        try {
+            return [
+                $connection->read(),
+                $warnings,
+            ];
+        } finally {
+            restore_error_handler();
+            error_reporting($reporting);
+            $server->close();
+        }
     }
 }

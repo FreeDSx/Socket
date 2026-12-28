@@ -357,7 +357,7 @@ class BlockingConnectionIo implements ConnectionIoInterface
             $stream,
             true,
         );
-        $data = fread(
+        $data = @fread(
             $stream,
             $this->options->getBufferSize(),
         );
@@ -391,7 +391,7 @@ class BlockingConnectionIo implements ConnectionIoInterface
             false,
         );
 
-        $data = fread(
+        $data = @fread(
             $stream,
             $length ?? $this->options->getBufferSize(),
         );
@@ -512,7 +512,7 @@ class BlockingConnectionIo implements ConnectionIoInterface
         $backoff = new PollBackoff();
 
         while (is_resource($stream)) {
-            $data = fread(
+            $data = @fread(
                 $stream,
                 $this->options->getBufferSize(),
             );
