@@ -41,6 +41,33 @@ final class SocketServerOptionsTest extends TestCase
         self::assertFalse($this->subject->isTcpNoDelay());
     }
 
+    public function test_it_requires_a_validated_certificate_by_default(): void
+    {
+        $this->subject->setSslValidateCert(true);
+
+        self::assertTrue($this->subject->isSslRequirePeerCert());
+        self::assertTrue($this->subject->toStreamContextSslOptions()['verify_peer']);
+    }
+
+    public function test_it_leaves_out_the_peer_verification_option_when_a_validated_certificate_is_not_required(): void
+    {
+        $this->subject
+            ->setSslValidateCert(true)
+            ->setSslRequirePeerCert(false);
+
+        self::assertArrayNotHasKey(
+            'verify_peer',
+            $this->subject->toStreamContextSslOptions(),
+        );
+    }
+
+    public function test_it_keeps_peer_verification_off_when_certificates_are_not_validated(): void
+    {
+        $this->subject->setSslRequirePeerCert(false);
+
+        self::assertFalse($this->subject->toStreamContextSslOptions()['verify_peer']);
+    }
+
     public function test_it_emits_the_port_reuse_option(): void
     {
         $this->subject->setReusePort(true);

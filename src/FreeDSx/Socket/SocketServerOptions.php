@@ -18,11 +18,15 @@ namespace FreeDSx\Socket;
  */
 final class SocketServerOptions implements SocketOptionsInterface
 {
-    use HasSocketOptions;
+    use HasSocketOptions {
+        toStreamContextSslOptions as private sharedStreamContextSslOptions;
+    }
 
     private int $idleTimeout = 600;
 
     private int $writeTimeout = 0;
+
+    private bool $sslRequirePeerCert = true;
 
     private bool $reusePort = false;
 
@@ -66,6 +70,38 @@ final class SocketServerOptions implements SocketOptionsInterface
     public function getWriteTimeout(): int
     {
         return $this->writeTimeout;
+    }
+
+    /**
+     * Whether a client has to send a certificate when certificates are validated.
+     *
+     * Note: Swoole never asks a client for its certificate.
+     */
+    public function setSslRequirePeerCert(bool $sslRequirePeerCert): self
+    {
+        $this->sslRequirePeerCert = $sslRequirePeerCert;
+
+        return $this;
+    }
+
+    public function isSslRequirePeerCert(): bool
+    {
+        return $this->sslRequirePeerCert;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function toStreamContextSslOptions(): array
+    {
+        $opts = $this->sharedStreamContextSslOptions();
+
+        // PHP asks for a certificate without requiring one only when a server leaves this option out.
+        if ($this->isSslValidateCert() && !$this->sslRequirePeerCert) {
+            unset($opts['verify_peer']);
+        }
+
+        return $opts;
     }
 
     /**

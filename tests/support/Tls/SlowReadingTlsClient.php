@@ -41,6 +41,7 @@ final class SlowReadingTlsClient
         float $delay,
         string $certFile = '',
         string $keyFile = '',
+        bool $mayBeRefused = false,
     ): self {
         [$process, $pipes] = self::startProcess(
             [
@@ -50,6 +51,9 @@ final class SlowReadingTlsClient
                 $keyFile,
             ],
             [1 => ['pipe', 'w']],
+            $mayBeRefused
+                ? ['-d', 'display_errors=0', '-d', 'log_errors=0']
+                : [],
         );
 
         return new self(
