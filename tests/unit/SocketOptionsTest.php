@@ -27,6 +27,7 @@ final class SocketOptionsTest extends TestCase
     {
         $opts = (new SocketOptions())
             ->setSslCaCert('/tmp/ca.pem')
+            ->setSslCaPath('/tmp/ca')
             ->setSslCert('/tmp/cert.pem')
             ->setSslCertKey('/tmp/key.pem')
             ->setSslCertPassphrase('s3cret')
@@ -35,6 +36,7 @@ final class SocketOptionsTest extends TestCase
         $ctx = $opts->toStreamContextSslOptions();
 
         self::assertSame('/tmp/ca.pem', $ctx['cafile']);
+        self::assertSame('/tmp/ca', $ctx['capath']);
         self::assertSame('/tmp/cert.pem', $ctx['local_cert']);
         self::assertSame('/tmp/key.pem', $ctx['local_pk']);
         self::assertSame('s3cret', $ctx['passphrase']);
@@ -46,10 +48,23 @@ final class SocketOptionsTest extends TestCase
         $ctx = (new SocketOptions())->toStreamContextSslOptions();
 
         self::assertArrayNotHasKey('cafile', $ctx);
+        self::assertArrayNotHasKey('capath', $ctx);
         self::assertArrayNotHasKey('local_cert', $ctx);
         self::assertArrayNotHasKey('local_pk', $ctx);
         self::assertArrayNotHasKey('passphrase', $ctx);
         self::assertArrayNotHasKey('peer_name', $ctx);
+    }
+
+    public function test_it_should_pass_on_an_empty_ca_path_to_trust_no_directory(): void
+    {
+        $ctx = (new SocketOptions())
+            ->setSslCaPath('')
+            ->toStreamContextSslOptions();
+
+        self::assertSame(
+            '',
+            $ctx['capath'],
+        );
     }
 
     public function test_it_should_relax_validation_when_validate_cert_is_off(): void

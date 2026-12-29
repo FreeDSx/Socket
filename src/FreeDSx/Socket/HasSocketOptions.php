@@ -47,6 +47,8 @@ trait HasSocketOptions
 
     private ?string $sslCaCert = null;
 
+    private ?string $sslCaPath = null;
+
     private ?string $sslCert = null;
 
     private ?string $sslCertKey = null;
@@ -199,6 +201,23 @@ trait HasSocketOptions
         return $this->sslCaCert;
     }
 
+    /**
+     * A directory of trusted CA certificates used in addition to the CA file.
+     *
+     * Note: Null follows the openssl.capath setting of PHP. An empty string trusts no directory.
+     */
+    public function setSslCaPath(?string $sslCaPath): self
+    {
+        $this->sslCaPath = $sslCaPath;
+
+        return $this;
+    }
+
+    public function getSslCaPath(): ?string
+    {
+        return $this->sslCaPath;
+    }
+
     public function setSslCert(?string $sslCert): self
     {
         $this->sslCert = $sslCert;
@@ -347,6 +366,9 @@ trait HasSocketOptions
         }
         if ($this->sslCaCert !== null) {
             $opts['cafile'] = $this->sslCaCert;
+        }
+        if ($this->sslCaPath !== null) {
+            $opts['capath'] = $this->sslCaPath;
         }
         if ($this->sslCert !== null) {
             $opts['local_cert'] = $this->sslCert;
