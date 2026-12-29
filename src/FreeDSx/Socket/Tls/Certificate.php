@@ -17,9 +17,16 @@ use OpenSSLCertificate;
 
 use function array_filter;
 use function array_values;
+use function base64_decode;
+use function hash;
+use function implode;
 use function is_array;
 use function is_string;
+use function openssl_x509_export;
 use function openssl_x509_parse;
+use function str_replace;
+use function str_split;
+use function strtoupper;
 
 /**
  * An abstraction over a parsed peer X.509 certificate, so the OpenSSL extension type is not exposed to consumers.
@@ -31,8 +38,10 @@ final readonly class Certificate
     /**
      * @param array<array-key, mixed> $parsed
      */
-    private function __construct(private array $parsed)
-    {
+    private function __construct(
+        private array $parsed,
+        private string $encoded,
+    ) {
     }
 
     /**
@@ -41,10 +50,41 @@ final readonly class Certificate
     public static function fromX509(OpenSSLCertificate $certificate): ?self
     {
         $parsed = openssl_x509_parse($certificate);
+        $encoded = self::encode($certificate);
 
-        return $parsed === false
+        return $parsed === false || $encoded === null
             ? null
-            : new self($parsed);
+            : new self(
+                $parsed,
+                $encoded,
+            );
+    }
+
+    /**
+     * The certificate as its DER encoded bytes.
+     */
+    public function getEncoded(): string
+    {
+        return $this->encoded;
+    }
+
+    /**
+     * The SHA-256 fingerprint as OpenSSL prints it, in upper case hex with a colon between each byte.
+     */
+    public function getFingerprint(): string
+    {
+        $digest = hash(
+            'sha256',
+            $this->encoded,
+        );
+
+        return implode(
+            ':',
+            str_split(
+                strtoupper($digest),
+                2,
+            ),
+        );
     }
 
     /**
@@ -88,5 +128,29 @@ final readonly class Certificate
         return is_string($san)
             ? $san
             : null;
+    }
+
+    private static function encode(OpenSSLCertificate $certificate): ?string
+    {
+        if (!openssl_x509_export($certificate, $pem) || !is_string($pem)) {
+            return null;
+        }
+
+        $base64 = str_replace(
+            [
+                '-----BEGIN CERTIFICATE-----',
+                '-----END CERTIFICATE-----',
+            ],
+            '',
+            $pem,
+        );
+        $encoded = base64_decode(
+            $base64,
+            true,
+        );
+
+        return $encoded === false
+            ? null
+            : $encoded;
     }
 }

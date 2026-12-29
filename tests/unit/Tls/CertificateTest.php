@@ -75,6 +75,33 @@ final class CertificateTest extends TestCase
         );
     }
 
+    public function testItExposesTheEncodedCertificate(): void
+    {
+        $fixture = $this->fixture();
+        $certificate = Certificate::fromX509($fixture);
+
+        self::assertSame(
+            openssl_x509_fingerprint(
+                $fixture,
+                'sha256',
+            ),
+            hash(
+                'sha256',
+                (string) $certificate?->getEncoded(),
+            ),
+        );
+    }
+
+    public function testItExposesTheFingerprintAsOpenSslPrintsIt(): void
+    {
+        $certificate = Certificate::fromX509($this->fixture());
+
+        self::assertSame(
+            '78:F0:74:CE:3A:FD:A8:2A:67:48:FB:3D:25:E2:70:BC:C4:A3:65:34:18:71:7F:48:A0:AE:FE:0B:E0:E4:55:BF',
+            $certificate?->getFingerprint(),
+        );
+    }
+
     private function fixture(): OpenSSLCertificate
     {
         $certificate = openssl_x509_read(self::FIXTURE_PEM);
