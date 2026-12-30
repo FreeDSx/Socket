@@ -23,6 +23,15 @@ use FreeDSx\Socket\Exception\AcceptException;
 interface SocketServerInterface
 {
     /**
+     * Waits for a client and leaves it to be accepted.
+     *
+     * @param float $timeout The most seconds to wait, without limit when negative.
+     * @return bool false when none arrives, the wait ends early or the server is closed.
+     * @throws AcceptException when a client cannot be waited for, which a caller should back off from.
+     */
+    public function awaitClient(float $timeout = -1.0): bool;
+
+    /**
      * Waits for a client, returning null when none arrives or at once when the server is closed.
      *
      * @param float $timeout The most seconds to wait, without limit when negative.

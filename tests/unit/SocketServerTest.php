@@ -87,6 +87,21 @@ final class SocketServerTest extends TestCase
         self::assertNull($this->subject->accept(0));
     }
 
+    public function test_it_should_leave_a_client_it_waited_for_to_be_accepted(): void
+    {
+        $this->subject = $this->bindTcpServer();
+        self::assertFalse($this->subject->awaitClient(0.0));
+
+        $clients = $this->connectClients(1);
+
+        try {
+            self::assertTrue($this->subject->awaitClient(1.0));
+            self::assertNotNull($this->subject->accept(0.0));
+        } finally {
+            $this->closeClients($clients);
+        }
+    }
+
     public function test_it_should_only_allow_a_second_server_on_the_same_port_when_reusing_it(): void
     {
         $this->requireNonWindows('Windows has no SO_REUSEPORT and already permits rebinding a port without it.');

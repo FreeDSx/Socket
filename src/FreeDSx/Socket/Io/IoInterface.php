@@ -50,6 +50,18 @@ interface IoInterface
     ): void;
 
     /**
+     * Waits up to the timeout in seconds for a client, or without limit when null, and leaves it to be accepted.
+     *
+     * @param resource $listener
+     * @return bool false when none arrives or the wait ends early.
+     * @throws AcceptException when it cannot wait on the listener.
+     */
+    public function awaitClient(
+        $listener,
+        ?float $timeout,
+    ): bool;
+
+    /**
      * Waits up to the timeout in seconds for a client, or without limit when null, returning null when none arrives.
      *
      * @param resource $listener

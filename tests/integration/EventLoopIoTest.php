@@ -87,6 +87,24 @@ final class EventLoopIoTest extends TestCase
     }
 
     #[DataProvider('pollerProvider')]
+    public function test_waiting_for_a_client_leaves_it_to_be_accepted(PollerType $poller): void
+    {
+        $this->useLoop($poller);
+        $this->runInLoop(function (): void {
+            $server = $this->bindServer();
+            self::assertFalse($server->awaitClient(0.01));
+
+            $client = Socket::tcp(
+                '127.0.0.1',
+                $this->clientOptions()->setPort($this->port),
+            );
+
+            self::assertTrue($server->awaitClient(self::WAIT_SECONDS));
+            self::assertNotNull($server->accept(0.0));
+        });
+    }
+
+    #[DataProvider('pollerProvider')]
     public function test_a_waiting_accept_returns_null_when_another_task_closes_the_server(PollerType $poller): void
     {
         $this->useLoop($poller);

@@ -125,6 +125,21 @@ readonly class BlockingIo implements IoInterface
         class_exists(PollBackoff::class);
     }
 
+    public function awaitClient(
+        $listener,
+        ?float $timeout,
+    ): bool {
+        $ready = self::selectListener(
+            $listener,
+            $timeout,
+        );
+        if ($ready === false && is_resource($listener)) {
+            throw new AcceptException('Unable to wait for a client.');
+        }
+
+        return $ready === 1;
+    }
+
     /**
      * Waiting before accepting is what tells a failure from a timeout.
      */
@@ -161,17 +176,10 @@ readonly class BlockingIo implements IoInterface
         ?float $timeout,
         int $length,
     ): ?Datagram {
-        $ready = self::selectReadable(
+        $ready = self::selectListener(
             $listener,
-            self::cappedWait($timeout),
+            $timeout,
         );
-        // Only a stream that select cannot watch fails again, unlike a wait that a signal interrupted.
-        if ($ready === false && is_resource($listener)) {
-            $ready = self::selectReadable(
-                $listener,
-                0.0,
-            );
-        }
         if ($ready === 0 || !is_resource($listener)) {
             return null;
         }
@@ -209,6 +217,27 @@ readonly class BlockingIo implements IoInterface
             $options,
             $this->writeTimeoutEnforcer,
         );
+    }
+
+    /**
+     * @param resource $listener
+     */
+    private static function selectListener(
+        $listener,
+        ?float $timeout,
+    ): int|false {
+        $ready = self::selectReadable(
+            $listener,
+            self::cappedWait($timeout),
+        );
+
+        // Only a stream that select cannot watch fails again, unlike a wait that a signal interrupted.
+        return $ready === false && is_resource($listener)
+            ? self::selectReadable(
+                $listener,
+                0.0,
+            )
+            : $ready;
     }
 
     private static function cappedWait(?float $timeout): ?float
