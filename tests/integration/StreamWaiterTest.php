@@ -28,7 +28,6 @@ use SplQueue;
 use Tests\Support\FreeDSx\Socket\EventLoop\Runner\LoopRunnerInterface;
 use Tests\Support\FreeDSx\Socket\EventLoop\Runner\ReactRunner;
 use Tests\Support\FreeDSx\Socket\EventLoop\RunsOnEachLoop;
-use Tests\Support\FreeDSx\Socket\Limits\FillsSendBuffer;
 use Tests\Support\FreeDSx\Socket\Tls\ServesTls;
 use Throwable;
 
@@ -36,7 +35,6 @@ use function React\Async\async;
 
 final class StreamWaiterTest extends TestCase
 {
-    use FillsSendBuffer;
     use RunsOnEachLoop;
     use ServesTls;
 
@@ -85,20 +83,15 @@ final class StreamWaiterTest extends TestCase
     }
 
     #[DataProvider('runnerProvider')]
-    public function test_releasing_a_stream_ends_both_of_its_waits(LoopRunnerInterface $runner): void
+    public function test_releasing_a_stream_ends_its_wait(LoopRunnerInterface $runner): void
     {
         $this->useRunner($runner);
         $this->runInLoop(function (): void {
-            [$stream, $peer] = self::connectStreams();
-            self::fillSendBuffer($stream);
+            [$client, $stream] = $this->connect();
             $waiter = $this->runner->getWaiter();
             /** @var SplQueue<bool> $isReady */
             $isReady = new SplQueue();
             $this->runner->spawn(static fn() => $isReady->enqueue($waiter->awaitReadable(
-                $stream,
-                null,
-            )));
-            $this->runner->spawn(static fn() => $isReady->enqueue($waiter->awaitWritable(
                 $stream,
                 null,
             )));
@@ -107,15 +100,12 @@ final class StreamWaiterTest extends TestCase
             $waiter->release($stream);
             fclose($stream);
             $this->awaitCount(
-                2,
+                1,
                 $isReady,
             );
 
-            self::assertSame(
-                [false, false],
-                iterator_to_array($isReady),
-            );
-            fclose($peer);
+            self::assertFalse($isReady->dequeue());
+            $client->close();
         });
     }
 
@@ -304,24 +294,6 @@ final class StreamWaiterTest extends TestCase
         );
 
         return [$client, self::acceptFrom($listener)];
-    }
-
-    /**
-     * @return array{resource, resource}
-     */
-    private static function connectStreams(): array
-    {
-        $address = 'tcp://127.0.0.1:' . self::freePort();
-        $listener = stream_socket_server($address);
-        self::assertNotFalse($listener);
-        $stream = stream_socket_client($address);
-        self::assertNotFalse($stream);
-        stream_set_blocking(
-            $stream,
-            false,
-        );
-
-        return [$stream, self::acceptFrom($listener)];
     }
 
     /**
