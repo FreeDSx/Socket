@@ -29,6 +29,7 @@ use Tests\Support\FreeDSx\Socket\Limits\ExhaustsDescriptors;
 use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresWindows;
 use Tests\Support\FreeDSx\Socket\Platform\ServerWithoutExtensions;
 
 final class EventLoopIoTest extends TestCase
@@ -38,6 +39,7 @@ final class EventLoopIoTest extends TestCase
     use HoldsDescriptorsPastSelect;
     use RequiresNonWindows;
     use RequiresUnixTransport;
+    use RequiresWindows;
 
     private const SHORTER_THAN_A_TURN = 5_000_000;
 
@@ -315,6 +317,24 @@ final class EventLoopIoTest extends TestCase
         });
     }
 
+    public function test_it_connects_over_ipv6(): void
+    {
+        $listener = @stream_socket_server('tcp://[::1]:' . $this->port);
+        if ($listener === false) {
+            self::markTestSkipped('IPv6 is not available.');
+        }
+
+        $this->useLoop(PollerType::Select);
+        $this->runInLoop(function (): void {
+            $client = Socket::tcp(
+                '[::1]',
+                $this->clientOptions()->setPort($this->port),
+            );
+
+            self::assertTrue($client->isConnected());
+        });
+    }
+
     #[DataProvider('pollerProvider')]
     public function test_a_refused_connection_throws(PollerType $poller): void
     {
@@ -329,6 +349,26 @@ final class EventLoopIoTest extends TestCase
                     )),
                 );
             }
+        });
+    }
+
+    public function test_other_tasks_run_while_a_connection_is_refused(): void
+    {
+        $this->requireWindows('Only Windows tries a refused connection again.');
+
+        $this->useLoop(PollerType::Select);
+        $this->runInLoop(function (): void {
+            $turns = $this->countTurnsDuring(function (): void {
+                self::catchFrom(fn() => Socket::tcp(
+                    '127.0.0.1',
+                    $this->clientOptions()->setPort($this->port),
+                ));
+            });
+
+            self::assertGreaterThan(
+                1,
+                $turns,
+            );
         });
     }
 
