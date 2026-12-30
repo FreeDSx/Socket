@@ -18,7 +18,6 @@ use FreeDSx\EventLoop\TaskGroup;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
-use FreeDSx\Socket\Io\EventLoopIo;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\SocketServer;
@@ -367,10 +366,15 @@ final class EventLoopTlsTest extends TestCase
         $this->runInLoop(function (): void {
             [$server, $client] = $this->connectPair();
             $this->loop->spawn(static fn() => $server->close());
+            $caught = self::catchFrom(static fn() => $server->encrypt(true));
 
             self::assertInstanceOf(
                 ConnectionException::class,
-                self::catchFrom(static fn() => $server->encrypt(true)),
+                $caught,
+            );
+            self::assertStringContainsString(
+                'The socket was closed.',
+                $caught->getMessage(),
             );
         });
     }
@@ -471,7 +475,7 @@ final class EventLoopTlsTest extends TestCase
 
         $this->useLoop($poller);
         $this->runInLoop(function (): void {
-            $io = new EventLoopIo($this->loop);
+            $io = $this->io();
             $options = $this->verifyingOptions();
             $context = stream_context_create(['ssl' => $options->toStreamContextSslOptions()]);
             $this->serveOneTlsClient('hello');

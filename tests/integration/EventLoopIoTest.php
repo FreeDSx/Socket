@@ -17,7 +17,6 @@ use FreeDSx\EventLoop\Poller\PollerType;
 use FreeDSx\Socket\Datagram\DatagramServer;
 use FreeDSx\Socket\Exception\AcceptException;
 use FreeDSx\Socket\Exception\ConnectionException;
-use FreeDSx\Socket\Io\EventLoopIo;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\Transport;
@@ -427,7 +426,7 @@ final class EventLoopIoTest extends TestCase
         $this->useLoop(PollerType::Select);
         $listener = stream_socket_server('tcp://127.0.0.1:' . $this->port);
         self::assertNotFalse($listener);
-        (new EventLoopIo($this->loop))->prepareListener(
+        $this->io()->prepareListener(
             $listener,
             $this->serverOptions(),
         );
@@ -551,6 +550,19 @@ final class EventLoopIoTest extends TestCase
                 'answer',
                 $client->read(),
             );
+        });
+    }
+
+    public function test_a_client_can_send_again_after_a_datagram_was_refused(): void
+    {
+        $this->useLoop(PollerType::Select);
+        $this->runInLoop(function (): void {
+            $client = $this->connectOverUdp(self::freePort(Transport::Udp));
+            $client->write('lost');
+            $this->loop->sleep(0.01);
+            self::catchFrom(static fn() => $client->write('refused'));
+
+            self::assertNull(self::catchFrom(static fn() => $client->write('request')));
         });
     }
 

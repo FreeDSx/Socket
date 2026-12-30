@@ -22,6 +22,8 @@ use FreeDSx\Socket\Tls\Certificate;
 /**
  * Reads, writes and encrypts a single connection.
  *
+ * @internal
+ *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
 interface ConnectionIoInterface

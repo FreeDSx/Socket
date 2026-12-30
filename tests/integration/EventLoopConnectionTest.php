@@ -197,6 +197,10 @@ final class EventLoopConnectionTest extends TestCase
                     self::LARGE_WRITE,
                 ))),
             );
+            self::assertSame(
+                'An earlier write to the socket was cut short.',
+                self::catchFrom(static fn() => $server->write('next'))?->getMessage(),
+            );
         });
     }
 

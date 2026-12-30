@@ -55,6 +55,9 @@ interface SocketOptionsInterface
 
     public function getTimeoutWrite(): int;
 
+    /**
+     * @internal
+     */
     public function getIo(): IoInterface;
 
     /**

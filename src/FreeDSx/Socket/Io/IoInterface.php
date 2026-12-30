@@ -21,6 +21,8 @@ use FreeDSx\Socket\SocketOptionsInterface;
 /**
  * How sockets open their connections and wait on them, shared by every connection and holding no state of any one.
  *
+ * @internal
+ *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
 interface IoInterface

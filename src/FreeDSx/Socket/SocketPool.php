@@ -14,6 +14,7 @@ declare(strict_types=1);
 namespace FreeDSx\Socket;
 
 use FreeDSx\Socket\Exception\ConnectionException;
+use FreeDSx\Socket\Exception\WaitCancelledException;
 use Throwable;
 use function implode;
 use function sprintf;
@@ -45,6 +46,8 @@ class SocketPool
                     $this->options->getSocket()
                 );
                 break;
+            } catch (WaitCancelledException $e) {
+                throw $e;
             } catch (Throwable $e) {
                 $lastEx = $e;
             }

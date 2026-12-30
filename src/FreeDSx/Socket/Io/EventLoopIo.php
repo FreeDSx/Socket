@@ -13,15 +13,13 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket\Io;
 
-use FreeDSx\EventLoop\EventLoop;
-use FreeDSx\EventLoop\Exception\EventLoopException;
-use FreeDSx\EventLoop\Exception\StreamReleasedException;
 use FreeDSx\Socket\Datagram\Datagram;
 use FreeDSx\Socket\Exception\AcceptException;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\IdleTimeoutException;
 use FreeDSx\Socket\Exception\ReadTimeoutException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
+use FreeDSx\Socket\Io\Waiter\StreamWaiterInterface;
 use FreeDSx\Socket\SocketOptionsInterface;
 use FreeDSx\Socket\Timeout\Deadline;
 use FreeDSx\Socket\Timeout\PollBackoff;
@@ -49,9 +47,11 @@ use function trim;
 /**
  * Lets the other tasks of an event loop run during every wait except looking up the address of a host.
  *
+ * @internal
+ *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
-final readonly class EventLoopIo implements IoInterface
+readonly class EventLoopIo implements IoInterface
 {
     use ReceivesDatagrams;
     use SelectsReadable;
@@ -74,7 +74,7 @@ final readonly class EventLoopIo implements IoInterface
         WriteTimeoutException::class,
     ];
 
-    public function __construct(private EventLoop $loop)
+    public function __construct(private StreamWaiterInterface $waiter)
     {
     }
 
@@ -195,7 +195,7 @@ final readonly class EventLoopIo implements IoInterface
         $listener,
         bool $shutdown,
     ): void {
-        $this->loop->release($listener);
+        $this->waiter->release($listener);
 
         $shutdown
             ? stream_socket_shutdown(
@@ -212,7 +212,7 @@ final readonly class EventLoopIo implements IoInterface
         return new EventLoopConnectionIo(
             $stream,
             $options,
-            $this->loop,
+            $this->waiter,
         );
     }
 
@@ -357,26 +357,16 @@ final readonly class EventLoopIo implements IoInterface
             $stream,
             false,
         );
-        try {
-            $isInTime = $this->loop->awaitWritable(
-                $stream,
-                $deadline->remaining(),
-            );
-        } catch (EventLoopException $e) {
-            throw new ConnectionException(
-                sprintf(
-                    'Unable to wait on the socket. %s',
-                    $e->getMessage(),
-                ),
-                previous: $e,
-            );
-        }
+        $isInTime = $this->waiter->awaitWritable(
+            $stream,
+            $deadline->remaining(),
+        );
         // The only sign of a failed connection.
         if ($isInTime && stream_socket_get_name($stream, true) !== false) {
             return true;
         }
 
-        $this->loop->release($stream);
+        $this->waiter->release($stream);
         if (!$isInTime) {
             self::throwConnectError(
                 $host,
@@ -392,7 +382,7 @@ final readonly class EventLoopIo implements IoInterface
      */
     private function hasClientThisTurn($listener): bool
     {
-        if ($this->loop->isTurnOver()) {
+        if ($this->waiter->isTurnOver()) {
             return false;
         }
 
@@ -417,18 +407,13 @@ final readonly class EventLoopIo implements IoInterface
         ?float $timeout,
     ): bool {
         try {
-            return $this->loop->awaitReadable(
+            return $this->waiter->awaitReadable(
                 $listener,
                 $timeout,
             );
-        } catch (StreamReleasedException) {
-            return false;
-        } catch (EventLoopException $e) {
+        } catch (ConnectionException $e) {
             throw new AcceptException(
-                sprintf(
-                    'Unable to wait on the listener. %s',
-                    $e->getMessage(),
-                ),
+                $e->getMessage(),
                 previous: $e,
             );
         }

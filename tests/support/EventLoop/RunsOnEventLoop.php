@@ -18,6 +18,7 @@ use FreeDSx\EventLoop\EventLoop;
 use FreeDSx\EventLoop\Poller\PollerType;
 use FreeDSx\EventLoop\TaskGroup;
 use FreeDSx\Socket\Io\EventLoopIo;
+use FreeDSx\Socket\Io\Waiter\EventLoopWaiter;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\SocketServerOptions;
 
@@ -103,17 +104,22 @@ trait RunsOnEventLoop
         });
     }
 
+    private function io(): EventLoopIo
+    {
+        return new EventLoopIo(new EventLoopWaiter($this->loop));
+    }
+
     private function serverOptions(): SocketServerOptions
     {
         return (new SocketServerOptions())
-            ->setIo(new EventLoopIo($this->loop))
+            ->setIo($this->io())
             ->setIdleTimeout(self::WAIT_SECONDS);
     }
 
     private function clientOptions(): SocketOptions
     {
         return (new SocketOptions())
-            ->setIo(new EventLoopIo($this->loop))
+            ->setStreamWaiter(new EventLoopWaiter($this->loop))
             ->setTimeoutConnect(self::WAIT_SECONDS)
             ->setTimeoutRead(self::WAIT_SECONDS)
             ->setSslValidateCert(false);
