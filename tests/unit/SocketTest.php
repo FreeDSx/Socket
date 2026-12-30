@@ -22,7 +22,6 @@ use FreeDSx\Socket\Io\ConnectionIoInterface;
 use FreeDSx\Socket\Io\IoInterface;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketOptions;
-use FreeDSx\Socket\Tls\Certificate;
 use FreeDSx\Socket\Transport;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RunInSeparateProcess;
@@ -1028,21 +1027,27 @@ final class SocketTest extends TestCase
     public function test_it_should_return_the_peer_certificate_when_one_was_presented(): void
     {
         [$local] = $this->createSocketPair();
-        stream_context_set_option($local, 'ssl', 'peer_certificate', $this->generateCertificate()[0]);
+        [$presented] = $this->generateCertificate();
+        stream_context_set_option(
+            $local,
+            'ssl',
+            'peer_certificate',
+            $presented,
+        );
         $subject = new Socket(
             $local,
             (new SocketOptions())->setUseSsl(true),
         );
 
-        $certificate = $subject->getPeerCertificate();
-
-        self::assertInstanceOf(
-            Certificate::class,
-            $certificate,
-        );
         self::assertSame(
-            'peer.test',
-            $certificate->getSubject()['CN'] ?? null,
+            openssl_x509_fingerprint(
+                $presented,
+                'sha256',
+            ),
+            hash(
+                'sha256',
+                (string) $subject->getPeerCertificate()?->getEncoded(),
+            ),
         );
     }
 

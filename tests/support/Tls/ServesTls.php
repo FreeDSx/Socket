@@ -13,6 +13,7 @@ declare(strict_types=1);
 
 namespace Tests\Support\FreeDSx\Socket\Tls;
 
+use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\SocketServerOptions;
 use Tests\Support\FreeDSx\Socket\FindsFreePort;
@@ -92,6 +93,35 @@ trait ServesTls
                 ->setSslCert($this->certFile)
                 ->setSslCertKey($this->keyFile),
         );
+    }
+
+    /**
+     * The common name in the certificate of the peer, or null when it has none.
+     */
+    private static function commonNameOf(Socket $socket): ?string
+    {
+        $certificate = $socket->getPeerCertificate();
+        if ($certificate === null) {
+            return null;
+        }
+
+        $parsed = openssl_x509_parse(
+            "-----BEGIN CERTIFICATE-----\n"
+            . chunk_split(
+                base64_encode($certificate->getEncoded()),
+                64,
+                "\n",
+            )
+            . "-----END CERTIFICATE-----\n",
+        );
+        $subject = $parsed['subject'] ?? null;
+        $name = is_array($subject)
+            ? ($subject['CN'] ?? null)
+            : null;
+
+        return is_string($name)
+            ? $name
+            : null;
     }
 
     private function tempFile(): string
