@@ -617,12 +617,4 @@ final class EventLoopTlsTest extends TestCase
 
         return [$server, $client, $stream];
     }
-
-    /**
-     * @return string|list<string>|null
-     */
-    private static function commonNameOf(Socket $socket): string|array|null
-    {
-        return $socket->getPeerCertificate()?->getSubject()['CN'] ?? null;
-    }
 }

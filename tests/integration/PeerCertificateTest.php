@@ -66,10 +66,6 @@ final class PeerCertificateTest extends TestCase
         );
 
         self::assertSame(
-            'peer.test',
-            $certificate?->getSubject()['CN'] ?? null,
-        );
-        self::assertSame(
             openssl_x509_fingerprint(
                 (string) file_get_contents($this->certFile),
                 'sha256',

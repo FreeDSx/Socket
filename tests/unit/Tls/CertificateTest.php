@@ -51,30 +51,6 @@ final class CertificateTest extends TestCase
         -----END CERTIFICATE-----
         PEM;
 
-    public function testItExposesTheSubject(): void
-    {
-        $certificate = Certificate::fromX509($this->fixture());
-
-        self::assertSame(
-            [
-                'CN' => 'test.local',
-                'O' => 'FreeDSx',
-                'C' => 'US',
-            ],
-            $certificate?->getSubject(),
-        );
-    }
-
-    public function testItExposesTheSubjectAltName(): void
-    {
-        $certificate = Certificate::fromX509($this->fixture());
-
-        self::assertSame(
-            'DNS:test.local, email:test@freedsx.local',
-            $certificate?->getSubjectAltName(),
-        );
-    }
-
     public function testItExposesTheEncodedCertificate(): void
     {
         $fixture = $this->fixture();

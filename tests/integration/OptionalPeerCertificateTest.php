@@ -302,11 +302,8 @@ final class OptionalPeerCertificateTest extends TestCase
         } catch (ConnectionException $e) {
             return self::reasonOf($e);
         }
-        $name = $accepted->getPeerCertificate()?->getSubject()['CN'] ?? 'no certificate';
 
-        return is_string($name)
-            ? $name
-            : 'several names';
+        return self::commonNameOf($accepted) ?? 'no certificate';
     }
 
     private static function reasonOf(ConnectionException $e): string

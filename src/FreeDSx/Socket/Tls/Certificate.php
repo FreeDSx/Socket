@@ -15,49 +15,37 @@ namespace FreeDSx\Socket\Tls;
 
 use OpenSSLCertificate;
 
-use function array_filter;
-use function array_values;
 use function base64_decode;
 use function hash;
 use function implode;
-use function is_array;
 use function is_string;
 use function openssl_x509_export;
-use function openssl_x509_parse;
 use function str_replace;
 use function str_split;
 use function strtoupper;
 
 /**
- * An abstraction over a parsed peer X.509 certificate, so the OpenSSL extension type is not exposed to consumers.
+ * An abstraction over a peer X.509 certificate that keeps the OpenSSL extension type from consumers.
  *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
 final readonly class Certificate
 {
-    /**
-     * @param array<array-key, mixed> $parsed
-     */
     private function __construct(
-        private array $parsed,
         private string $encoded,
     ) {
     }
 
     /**
-     * Parse a verified peer certificate, or null when it cannot be parsed.
+     * The given peer certificate, or null when OpenSSL cannot export it.
      */
     public static function fromX509(OpenSSLCertificate $certificate): ?self
     {
-        $parsed = openssl_x509_parse($certificate);
         $encoded = self::encode($certificate);
 
-        return $parsed === false || $encoded === null
+        return $encoded === null
             ? null
-            : new self(
-                $parsed,
-                $encoded,
-            );
+            : new self($encoded);
     }
 
     /**
@@ -85,49 +73,6 @@ final readonly class Certificate
                 2,
             ),
         );
-    }
-
-    /**
-     * The subject relative distinguished name components, e.g. ['CN' => 'foo', 'O' => 'Acme'].
-     *
-     * @return array<string, string|list<string>>
-     */
-    public function getSubject(): array
-    {
-        $subject = $this->parsed['subject'] ?? [];
-        if (!is_array($subject)) {
-            return [];
-        }
-
-        $components = [];
-        foreach ($subject as $name => $value) {
-            if (!is_string($name)) {
-                continue;
-            }
-
-            if (is_string($value)) {
-                $components[$name] = $value;
-            } elseif (is_array($value)) {
-                $components[$name] = array_values(array_filter($value, 'is_string'));
-            }
-        }
-
-        return $components;
-    }
-
-    /**
-     * The raw OpenSSL-formatted subjectAltName extension (e.g. "DNS:foo.local, email:a@b.local"), or null if absent.
-     */
-    public function getSubjectAltName(): ?string
-    {
-        $extensions = $this->parsed['extensions'] ?? [];
-        $san = is_array($extensions)
-            ? ($extensions['subjectAltName'] ?? null)
-            : null;
-
-        return is_string($san)
-            ? $san
-            : null;
     }
 
     private static function encode(OpenSSLCertificate $certificate): ?string
