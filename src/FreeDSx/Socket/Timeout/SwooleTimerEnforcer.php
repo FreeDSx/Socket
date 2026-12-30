@@ -27,9 +27,11 @@ use function substr;
 /**
  * Bounds a stalled send with a Swoole\Timer watchdog around a coroutine write, with no per-write event-loop yield.
  *
+ * @internal
+ *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
-final readonly class SwooleTimerEnforcer implements WriteTimeoutEnforcerInterface
+readonly class SwooleTimerEnforcer implements WriteTimeoutEnforcerInterface
 {
     use ThrowsWriteError;
 

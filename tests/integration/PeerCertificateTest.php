@@ -15,7 +15,6 @@ namespace Tests\Integration\FreeDSx\Socket;
 
 use FreeDSx\EventLoop\Poller\PollerType;
 use FreeDSx\Socket\Io\BlockingIo;
-use FreeDSx\Socket\Io\EventLoopIo;
 use FreeDSx\Socket\Io\IoInterface;
 use FreeDSx\Socket\Socket;
 use FreeDSx\Socket\SocketServerOptions;
@@ -85,7 +84,7 @@ final class PeerCertificateTest extends TestCase
     ): void {
         $this->useLoop($poller);
         $this->runInLoop(function (): void {
-            $this->assertNoCertificateIsTakenOver(new EventLoopIo($this->loop));
+            $this->assertNoCertificateIsTakenOver($this->io());
         });
     }
 

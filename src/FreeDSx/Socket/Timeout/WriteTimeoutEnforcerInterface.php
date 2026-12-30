@@ -19,6 +19,8 @@ use FreeDSx\Socket\Exception\WriteTimeoutException;
 /**
  * Strategy for writing all bytes to a stream while bounding a stalled send.
  *
+ * @internal
+ *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
 interface WriteTimeoutEnforcerInterface

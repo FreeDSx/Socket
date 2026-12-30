@@ -13,11 +13,9 @@ declare(strict_types=1);
 
 namespace FreeDSx\Socket\Io;
 
-use FreeDSx\EventLoop\EventLoop;
-use FreeDSx\EventLoop\Exception\EventLoopException;
-use FreeDSx\EventLoop\Exception\StreamReleasedException;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Exception\WriteTimeoutException;
+use FreeDSx\Socket\Io\Waiter\StreamWaiterInterface;
 use FreeDSx\Socket\SocketOptionsInterface;
 use FreeDSx\Socket\Timeout\Deadline;
 use FreeDSx\Socket\Timeout\PollBackoff;
@@ -69,13 +67,15 @@ class EventLoopConnectionIo implements ConnectionIoInterface
 
     private bool $isWriting = false;
 
+    private bool $isCutShort = false;
+
     /**
      * @param resource $stream
      */
     public function __construct(
         $stream,
         private readonly SocketOptionsInterface $options,
-        private readonly EventLoop $loop,
+        private readonly StreamWaiterInterface $waiter,
         private readonly ErrorCapture $errors = new ErrorCapture(),
     ) {
         $this->stream = $stream;
@@ -124,7 +124,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             if ($this->isEncrypted && $this->hasEnded($stream)) {
                 return false;
             }
-            if (!$isReady) {
+            if (!$isReady && $this->stream !== null) {
                 throw $deadline->exceeded();
             }
         }
@@ -153,11 +153,14 @@ class EventLoopConnectionIo implements ConnectionIoInterface
     {
         $stream = $this->getStream();
         $this->startWriting();
+        // On a stream the peer would take later data for the rest of a message that was cut short.
+        $this->isCutShort = $this->options->getTransport() !== Transport::Udp;
         try {
             $this->writeAll(
                 $stream,
                 $data,
             );
+            $this->isCutShort = false;
             // Giving way any earlier would hold back an answer that is ready.
             $this->giveWay();
         } finally {
@@ -215,7 +218,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
         $this->makeRoomToSend();
         $this->stream = null;
         $this->isEncrypted = false;
-        $this->loop->release($stream);
+        $this->waiter->release($stream);
 
         $shutdown
             ? stream_socket_shutdown(
@@ -232,7 +235,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
     {
         if ($this->stream !== null) {
             $this->makeRoomToSend();
-            $this->loop->release($this->stream);
+            $this->waiter->release($this->stream);
         }
     }
 
@@ -282,6 +285,9 @@ class EventLoopConnectionIo implements ConnectionIoInterface
         if ($this->isWriting) {
             throw new ConnectionException('Another task is still writing to the socket.');
         }
+        if ($this->isCutShort) {
+            throw new ConnectionException('An earlier write to the socket was cut short.');
+        }
 
         $this->isWriting = true;
     }
@@ -318,7 +324,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             }
             $remaining = $left;
 
-            if (!$this->awaitRoom($stream, $deadline->remaining())) {
+            if (!$this->awaitRoom($stream, $deadline->remaining()) && $this->stream !== null) {
                 throw new WriteTimeoutException(sprintf(
                     'The peer did not take the data within %d seconds.',
                     $timeout,
@@ -326,7 +332,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             }
             // A stream that is ready without taking anything would keep the CPU busy.
             if ($isStuck) {
-                $this->loop->sleep($backoff->next() / 1_000_000);
+                $this->waiter->pause($backoff->next() / 1_000_000);
             }
         }
     }
@@ -422,16 +428,20 @@ class EventLoopConnectionIo implements ConnectionIoInterface
         $deadline = Deadline::after($this->options->getTimeoutHandshake());
 
         while (!$this->tryToEncrypt($stream, $encrypt)) {
-            if (!$this->awaitData($stream, $deadline->remaining())) {
-                $this->throwEncryptError(
-                    $encrypt,
-                    'The peer did not complete the handshake in time.',
-                );
-            }
+            $isReady = $this->awaitData(
+                $stream,
+                $deadline->remaining(),
+            );
             if ($this->stream === null) {
                 $this->throwEncryptError(
                     $encrypt,
                     'The socket was closed.',
+                );
+            }
+            if (!$isReady) {
+                $this->throwEncryptError(
+                    $encrypt,
+                    'The peer did not complete the handshake in time.',
                 );
             }
         }
@@ -487,7 +497,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
 
     /**
      * @param resource $stream
-     * @return bool false when the timeout passes first.
+     * @return bool false when the timeout passes or the socket is closed first.
      * @throws ConnectionException
      */
     private function awaitData(
@@ -502,14 +512,10 @@ class EventLoopConnectionIo implements ConnectionIoInterface
 
         $this->isAwaitingData = true;
         try {
-            return $this->loop->awaitReadable(
+            return $this->waiter->awaitReadable(
                 $stream,
                 $timeout,
             );
-        } catch (StreamReleasedException) {
-            return true;
-        } catch (EventLoopException $e) {
-            $this->throwWaitError($e);
         } finally {
             $this->isAwaitingData = false;
         }
@@ -517,7 +523,7 @@ class EventLoopConnectionIo implements ConnectionIoInterface
 
     /**
      * @param resource $stream
-     * @return bool false when the timeout passes first.
+     * @return bool false when the timeout passes or the socket is closed first.
      * @throws ConnectionException
      */
     private function awaitRoom(
@@ -529,43 +535,20 @@ class EventLoopConnectionIo implements ConnectionIoInterface
             return false;
         }
 
-        try {
-            return $this->loop->awaitWritable(
-                $stream,
-                $timeout,
-            );
-        } catch (StreamReleasedException) {
-            return true;
-        } catch (EventLoopException $e) {
-            $this->throwWaitError($e);
-        }
-    }
-
-    private function giveWay(): void
-    {
-        if (!$this->loop->isTurnOver()) {
-            return;
-        }
-
-        try {
-            $this->loop->sleep(0.0);
-        } catch (EventLoopException) {
-            // A signal handler cannot wait.
-        }
+        return $this->waiter->awaitWritable(
+            $stream,
+            $timeout,
+        );
     }
 
     /**
      * @throws ConnectionException
      */
-    private function throwWaitError(EventLoopException $e): never
+    private function giveWay(): void
     {
-        throw new ConnectionException(
-            sprintf(
-                'Unable to wait on the socket. %s',
-                $e->getMessage(),
-            ),
-            previous: $e,
-        );
+        if ($this->waiter->isTurnOver()) {
+            $this->waiter->pause(0.0);
+        }
     }
 
     /**

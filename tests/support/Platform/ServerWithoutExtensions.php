@@ -16,6 +16,7 @@ namespace Tests\Support\FreeDSx\Socket\Platform;
 use FreeDSx\EventLoop\EventLoop;
 use FreeDSx\Socket\Exception\ConnectionException;
 use FreeDSx\Socket\Io\EventLoopIo;
+use FreeDSx\Socket\Io\Waiter\EventLoopWaiter;
 use FreeDSx\Socket\SocketServer;
 use FreeDSx\Socket\SocketServerOptions;
 use Tests\Support\FreeDSx\Socket\StartsProcess;
@@ -51,7 +52,8 @@ final class ServerWithoutExtensions
      */
     public static function run(int $port): void
     {
-        $options = (new SocketServerOptions())->setIo(new EventLoopIo(EventLoop::create()));
+        $io = new EventLoopIo(new EventLoopWaiter(EventLoop::create()));
+        $options = (new SocketServerOptions())->setIo($io);
 
         try {
             SocketServer::bindTcp(

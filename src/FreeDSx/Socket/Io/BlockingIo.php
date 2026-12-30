@@ -43,9 +43,11 @@ use function stream_socket_shutdown;
  *
  * Selects and pauses are left unimported, since the JIT can bind an imported one before something else may hook it (such as Swoole).
  *
+ * @internal
+ *
  * @author Chad Sikorra <Chad.Sikorra@gmail.com>
  */
-final readonly class BlockingIo implements IoInterface
+readonly class BlockingIo implements IoInterface
 {
     use ReceivesDatagrams;
     use SelectsReadable;

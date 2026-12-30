@@ -14,12 +14,14 @@ declare(strict_types=1);
 namespace Tests\Unit\FreeDSx\Socket;
 
 use FreeDSx\Socket\Io\BlockingIo;
+use FreeDSx\Socket\Io\EventLoopIo;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\SocketPoolOptions;
 use FreeDSx\Socket\SocketServerOptions;
 use FreeDSx\Socket\Timeout\SwooleTimerEnforcer;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
+use Tests\Support\FreeDSx\Socket\EventLoop\ManualWaiter;
 
 final class SocketOptionsTest extends TestCase
 {
@@ -160,6 +162,16 @@ final class SocketOptionsTest extends TestCase
 
         self::assertSame(
             $io,
+            $options->getIo(),
+        );
+    }
+
+    public function test_a_stream_waiter_replaces_the_blocking_io(): void
+    {
+        $options = (new SocketOptions())->setStreamWaiter(new ManualWaiter());
+
+        self::assertInstanceOf(
+            EventLoopIo::class,
             $options->getIo(),
         );
     }

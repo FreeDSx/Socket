@@ -316,6 +316,8 @@ trait HasSocketOptions
 
     /**
      * How connections are opened and waited on, which clients accepted by a server share with it.
+     *
+     * @internal
      */
     public function setIo(IoInterface $io): self
     {
@@ -324,6 +326,9 @@ trait HasSocketOptions
         return $this;
     }
 
+    /**
+     * @internal
+     */
     public function getIo(): IoInterface
     {
         return $this->io ??= new BlockingIo();
