@@ -71,8 +71,15 @@ readonly class EventLoopIo implements IoInterface
         ReadDeadline::class,
         ReadTimeoutException::class,
         SendBuffer::class,
+        SocketConnector::class,
         WriteTimeoutException::class,
     ];
+
+    private const LAST_PORT = 65_535;
+
+    private const TIMED_OUT = 'The connection timed out.';
+
+    private const UNREACHABLE = 'The connection was refused or the host cannot be reached.';
 
     public function __construct(private StreamWaiterInterface $waiter)
     {
@@ -254,6 +261,15 @@ readonly class EventLoopIo implements IoInterface
         $context,
     ) {
         $deadline = Deadline::after($options->getTimeoutConnect());
+        if (SocketConnector::isNeededFor($options)) {
+            return $this->openSocket(
+                $host,
+                $options->getPort(),
+                $deadline,
+                $context,
+            );
+        }
+
         $addresses = self::addressesOf(
             $host,
             $options,
@@ -286,7 +302,55 @@ readonly class EventLoopIo implements IoInterface
 
         self::throwConnectError(
             $host,
-            'The connection was refused or the host cannot be reached.',
+            self::UNREACHABLE,
+        );
+    }
+
+    /**
+     * @param resource $context
+     * @return resource
+     * @throws ConnectionException
+     */
+    private function openSocket(
+        string $host,
+        int $port,
+        Deadline $deadline,
+        $context,
+    ) {
+        // A plain socket would connect to another port instead of refusing this one.
+        if ($port < 1 || $port > self::LAST_PORT) {
+            self::throwConnectError(
+                $host,
+                'The port is not valid.',
+            );
+        }
+
+        $addresses = SocketConnector::addressesOf(self::withoutBrackets($host));
+        if ($addresses === []) {
+            self::throwConnectError(
+                $host,
+                'The address of the host cannot be found.',
+            );
+        }
+
+        $connector = new SocketConnector($this->waiter);
+        foreach ($addresses as $address) {
+            $stream = $connector->connect(
+                $address,
+                $port,
+                $deadline,
+                $context,
+            );
+            if ($stream !== null) {
+                return $stream;
+            }
+        }
+
+        self::throwConnectError(
+            $host,
+            $deadline->remaining() === 0.0
+                ? self::TIMED_OUT
+                : self::UNREACHABLE,
         );
     }
 
@@ -370,7 +434,7 @@ readonly class EventLoopIo implements IoInterface
         if (!$isInTime) {
             self::throwConnectError(
                 $host,
-                'The connection timed out.',
+                self::TIMED_OUT,
             );
         }
 
