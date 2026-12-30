@@ -56,6 +56,11 @@ class SocketServer implements SocketServerInterface
         return $this;
     }
 
+    public function awaitClient(float $timeout = -1.0): bool
+    {
+        return $this->listener?->awaitClient($timeout) ?? false;
+    }
+
     public function accept(float $timeout = -1.0): ?Socket
     {
         $accepted = $this->listener?->accept($timeout);

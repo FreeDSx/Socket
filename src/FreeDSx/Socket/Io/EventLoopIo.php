@@ -32,6 +32,7 @@ use function class_exists;
 use function extension_loaded;
 use function fclose;
 use function filter_var;
+use function fopen;
 use function gethostbynamel;
 use function is_resource;
 use function rtrim;
@@ -74,6 +75,11 @@ readonly class EventLoopIo implements IoInterface
         SocketConnector::class,
         WriteTimeoutException::class,
     ];
+
+    /**
+     * A listener that another process shut down can seem to have a client forever.
+     */
+    private const MAX_ATTEMPTS = 10;
 
     private const LAST_PORT = 65_535;
 
@@ -151,31 +157,43 @@ readonly class EventLoopIo implements IoInterface
         }
     }
 
+    public function awaitClient(
+        $listener,
+        ?float $timeout,
+    ): bool {
+        // A wait for each client would let all of the other tasks run in between.
+        return $this->hasClientThisTurn($listener) || $this->awaitArrival(
+            $listener,
+            $timeout,
+        );
+    }
+
     public function accept(
         $listener,
         ?float $timeout,
     ) {
-        // A wait for each client would let all of the other tasks run in between.
-        if (!$this->hasClientThisTurn($listener) && !$this->awaitArrival($listener, $timeout)) {
+        if (!$this->awaitClient($listener, $timeout)) {
             return null;
         }
 
         $errors = new ErrorCapture();
-        $accepted = $errors->run(
-            'stream_socket_accept',
-            static fn() => stream_socket_accept(
-                $listener,
-                0.0,
-            ),
-        );
-        if (is_resource($accepted)) {
-            return $accepted;
-        }
-
-        // Nothing left waiting means the client went elsewhere, such as to another process.
-        if (!$this->awaitArrival($listener, 0.0)) {
-            return null;
-        }
+        $attempts = 0;
+        do {
+            $accepted = $errors->run(
+                'stream_socket_accept',
+                static fn() => stream_socket_accept(
+                    $listener,
+                    0.0,
+                ),
+            );
+            if (is_resource($accepted)) {
+                return $accepted;
+            }
+            if (!$this->awaitArrival($listener, 0.0)) {
+                return null;
+            }
+            // Another process may have taken the client, and a new one waits by now.
+        } while (++$attempts < self::MAX_ATTEMPTS && self::hasFreeDescriptor());
 
         throw new AcceptException(sprintf(
             'Unable to accept a waiting client: %s',
@@ -237,6 +255,22 @@ readonly class EventLoopIo implements IoInterface
         if (PHP_OS_FAMILY === 'Windows' && !extension_loaded('sockets')) {
             throw new ConnectionException('A server on an event loop needs the sockets extension on Windows.');
         }
+    }
+
+    /**
+     * Each accept without a free descriptor drops another waiting client on macOS.
+     */
+    private static function hasFreeDescriptor(): bool
+    {
+        $file = (new ErrorCapture())->run(
+            'fopen',
+            static fn() => fopen(
+                PHP_OS_FAMILY === 'Windows' ? 'NUL' : '/dev/null',
+                'r',
+            ),
+        );
+
+        return is_resource($file);
     }
 
     /**

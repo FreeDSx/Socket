@@ -94,6 +94,18 @@ class Listener
 
     /**
      * @param float $timeout In seconds, without limit when negative.
+     * @throws AcceptException
+     */
+    public function awaitClient(float $timeout): bool
+    {
+        return $this->io->awaitClient(
+            $this->stream,
+            self::limitOf($timeout),
+        );
+    }
+
+    /**
+     * @param float $timeout In seconds, without limit when negative.
      * @return resource|null
      * @throws AcceptException
      */
