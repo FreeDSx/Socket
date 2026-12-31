@@ -33,7 +33,6 @@
   "suggest": {
     "ext-openssl": "For SSL/TLS support.",
     "ext-sockets": "For serving many connections from one process on Windows.",
-    "ext-swoole": "For write timeouts that let other coroutines run.",
     "freedsx/asn1": "For ASN.1 based message queues.",
     "freedsx/event-loop": "For serving many connections from one process.",
     "react/async": "For clients on the event loop of ReactPHP with ReactWaiter.",

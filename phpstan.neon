@@ -2,7 +2,5 @@ parameters:
     level: max
     paths:
         - %currentWorkingDirectory%/src
-    scanDirectories:
-        - %currentWorkingDirectory%/vendor/swoole/ide-helper/src
     phpVersion: 80200
     treatPhpDocTypesAsCertain: false

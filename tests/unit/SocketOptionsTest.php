@@ -18,7 +18,6 @@ use FreeDSx\Socket\Io\EventLoopIo;
 use FreeDSx\Socket\SocketOptions;
 use FreeDSx\Socket\SocketPoolOptions;
 use FreeDSx\Socket\SocketServerOptions;
-use FreeDSx\Socket\Timeout\SwooleTimerEnforcer;
 use InvalidArgumentException;
 use PHPUnit\Framework\TestCase;
 use Tests\Support\FreeDSx\Socket\EventLoop\ManualWaiter;
@@ -157,7 +156,7 @@ final class SocketOptionsTest extends TestCase
 
     public function test_it_can_set_the_io(): void
     {
-        $io = new BlockingIo(new SwooleTimerEnforcer());
+        $io = new BlockingIo();
         $options = (new SocketOptions())->setIo($io);
 
         self::assertSame(
