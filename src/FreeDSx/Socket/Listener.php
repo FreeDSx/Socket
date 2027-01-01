@@ -20,6 +20,7 @@ use FreeDSx\Socket\Io\IoInterface;
 use function is_finite;
 use function sprintf;
 use function stream_context_create;
+use function stream_context_set_option;
 use function stream_socket_server;
 use function strtoupper;
 
@@ -66,10 +67,7 @@ class Listener
             $transport === Transport::Udp
                 ? STREAM_SERVER_BIND
                 : STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
-            stream_context_create([
-                'ssl' => $options->toStreamContextSslOptions(),
-                'socket' => $options->toStreamContextSocketOptions(),
-            ]),
+            stream_context_create(self::contextOptions($options)),
         );
 
         if ($stream === false) {
@@ -80,15 +78,53 @@ class Listener
                 $errorMessage ?? '',
             ));
         }
-        $io = $options->getIo();
-        $io->prepareListener(
+
+        return self::prepared(
             $stream,
             $options,
         );
+    }
 
-        return new self(
+    /**
+     * @throws ConnectionException
+     */
+    public static function openShared(
+        string $id,
+        SocketServerOptions $options,
+    ): self {
+        // Clients would be served without the encryption asked for.
+        if ($options->isUseSsl()) {
+            throw new ConnectionException(
+                'A shared listener cannot use SSL while accepting. Encrypt each client after it is accepted.',
+            );
+        }
+
+        $stream = SharedSocket::open($id);
+        foreach (self::contextOptions($options) as $wrapper => $settings) {
+            foreach ($settings as $name => $value) {
+                stream_context_set_option(
+                    $stream,
+                    $wrapper,
+                    $name,
+                    $value,
+                );
+            }
+        }
+
+        return self::prepared(
             $stream,
-            $io,
+            $options,
+        );
+    }
+
+    /**
+     * @throws ConnectionException
+     */
+    public function shareWith(int $processId): SharedSocket
+    {
+        return SharedSocket::forProcess(
+            $processId,
+            $this->stream,
         );
     }
 
@@ -152,6 +188,37 @@ class Listener
         if (!$this->isClosed) {
             $this->close(shutdown: false);
         }
+    }
+
+    /**
+     * @param resource $stream
+     * @throws ConnectionException
+     */
+    private static function prepared(
+        $stream,
+        SocketServerOptions $options,
+    ): self {
+        $io = $options->getIo();
+        $io->prepareListener(
+            $stream,
+            $options,
+        );
+
+        return new self(
+            $stream,
+            $io,
+        );
+    }
+
+    /**
+     * @return array{ssl: array<string, mixed>, socket: array<string, bool|int>}
+     */
+    private static function contextOptions(SocketServerOptions $options): array
+    {
+        return [
+            'ssl' => $options->toStreamContextSslOptions(),
+            'socket' => $options->toStreamContextSocketOptions(),
+        ];
     }
 
     private static function limitOf(float $timeout): ?float
