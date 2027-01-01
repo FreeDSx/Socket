@@ -31,6 +31,7 @@ use Tests\Support\FreeDSx\Socket\Limits\ExhaustsDescriptors;
 use Tests\Support\FreeDSx\Socket\Limits\HoldsDescriptorsPastSelect;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresNonWindows;
 use Tests\Support\FreeDSx\Socket\Platform\RequiresUnixTransport;
+use Tests\Support\FreeDSx\Socket\Platform\RequiresWindows;
 use Tests\Support\FreeDSx\Socket\Tls\GeneratesCertificates;
 use Throwable;
 
@@ -41,6 +42,7 @@ final class SocketServerTest extends TestCase
     use HoldsDescriptorsPastSelect;
     use RequiresNonWindows;
     use RequiresUnixTransport;
+    use RequiresWindows;
     use RunsInCoroutine;
 
     private string $testSocket = '';
@@ -122,8 +124,6 @@ final class SocketServerTest extends TestCase
 
     public function test_it_should_only_allow_a_second_server_on_the_same_port_when_reusing_it(): void
     {
-        $this->requireNonWindows('Windows has no SO_REUSEPORT and already permits rebinding a port without it.');
-
         $this->subject = (new SocketServer(
             (new SocketServerOptions())->setReusePort(true),
         ))->listen('127.0.0.1', 33390);
@@ -138,6 +138,17 @@ final class SocketServerTest extends TestCase
         $this->expectException(ConnectionException::class);
 
         $withoutReuse->listen('127.0.0.1', 33390);
+    }
+
+    public function test_it_should_keep_other_servers_off_every_address_of_its_port(): void
+    {
+        $this->requireWindows('Other systems may allow a server on a single address beside one on all of them.');
+        $this->subject = SocketServer::bind(
+            '0.0.0.0',
+            $this->port,
+        );
+
+        self::assertFalse(@stream_socket_server('tcp://127.0.0.1:' . $this->port));
     }
 
     public function test_it_should_construct_a_tcp_based_socket_server(): void
@@ -173,6 +184,17 @@ final class SocketServerTest extends TestCase
         SocketServer::bind(
             '127.0.0.1',
             null,
+        );
+    }
+
+    public function test_it_should_refuse_a_port_that_does_not_exist(): void
+    {
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('The port must be between 0 and 65535.');
+
+        SocketServer::bind(
+            '127.0.0.1',
+            70000,
         );
     }
 

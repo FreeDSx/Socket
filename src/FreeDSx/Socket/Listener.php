@@ -33,6 +33,8 @@ use function strtoupper;
  */
 class Listener
 {
+    private const LAST_PORT = 65_535;
+
     private bool $isClosed = false;
 
     /**
@@ -53,31 +55,25 @@ class Listener
         ?int $port,
         SocketServerOptions $options,
     ): self {
-        $transport = $options->getTransport();
-        $errorNumber = 0;
-        $errorMessage = '';
-        $stream = @stream_socket_server(
-            self::uriFor(
-                $address,
-                $port,
-                $options,
-            ),
-            $errorNumber,
-            $errorMessage,
-            $transport === Transport::Udp
-                ? STREAM_SERVER_BIND
-                : STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
-            stream_context_create(self::contextOptions($options)),
+        $uri = self::uriFor(
+            $address,
+            $port,
+            $options,
         );
-
-        if ($stream === false) {
-            throw new ConnectionException(sprintf(
-                'Unable to open %s socket (%s): %s',
-                strtoupper($transport->value),
-                $errorNumber ?? 0,
-                $errorMessage ?? '',
-            ));
-        }
+        $isOpenedExclusively = self::isPortExclusive($options) && ExclusivePort::isNeeded(
+            $address,
+            $options,
+        );
+        $stream = $isOpenedExclusively
+            ? ExclusivePort::listen(
+                $address,
+                (int) $port,
+                $options->getBacklog(),
+            )
+            : self::open(
+                $uri,
+                $options,
+            );
 
         return self::prepared(
             $stream,
@@ -99,20 +95,8 @@ class Listener
             );
         }
 
-        $stream = SharedSocket::open($id);
-        foreach (self::contextOptions($options) as $wrapper => $settings) {
-            foreach ($settings as $name => $value) {
-                stream_context_set_option(
-                    $stream,
-                    $wrapper,
-                    $name,
-                    $value,
-                );
-            }
-        }
-
         return self::prepared(
-            $stream,
+            SharedSocket::open($id),
             $options,
         );
     }
@@ -191,6 +175,39 @@ class Listener
     }
 
     /**
+     * @return resource
+     * @throws ConnectionException
+     */
+    private static function open(
+        string $uri,
+        SocketServerOptions $options,
+    ) {
+        $transport = $options->getTransport();
+        $errorNumber = 0;
+        $errorMessage = '';
+        $stream = @stream_socket_server(
+            $uri,
+            $errorNumber,
+            $errorMessage,
+            $transport === Transport::Udp
+                ? STREAM_SERVER_BIND
+                : STREAM_SERVER_BIND | STREAM_SERVER_LISTEN,
+            stream_context_create(self::contextOptions($options)),
+        );
+
+        if ($stream === false) {
+            throw new ConnectionException(sprintf(
+                'Unable to open %s socket (%s): %s',
+                strtoupper($transport->value),
+                $errorNumber ?? 0,
+                $errorMessage ?? '',
+            ));
+        }
+
+        return $stream;
+    }
+
+    /**
      * @param resource $stream
      * @throws ConnectionException
      */
@@ -198,6 +215,18 @@ class Listener
         $stream,
         SocketServerOptions $options,
     ): self {
+        // A stream made from a socket has no options yet.
+        foreach (self::contextOptions($options) as $wrapper => $settings) {
+            foreach ($settings as $name => $value) {
+                stream_context_set_option(
+                    $stream,
+                    $wrapper,
+                    $name,
+                    $value,
+                );
+            }
+        }
+
         $io = $options->getIo();
         $io->prepareListener(
             $stream,
@@ -215,10 +244,23 @@ class Listener
      */
     private static function contextOptions(SocketServerOptions $options): array
     {
+        $socketOptions = $options->toStreamContextSocketOptions();
+        if (self::isPortExclusive($options)) {
+            $socketOptions['so_reuseaddr'] = false;
+        }
+
         return [
             'ssl' => $options->toStreamContextSslOptions(),
-            'socket' => $options->toStreamContextSocketOptions(),
+            'socket' => $socketOptions,
         ];
+    }
+
+    private static function isPortExclusive(SocketServerOptions $options): bool
+    {
+        // Other systems refuse a used port by themselves.
+        return PHP_OS_FAMILY === 'Windows'
+            && $options->getTransport() === Transport::Tcp
+            && !$options->isReusePort();
     }
 
     private static function limitOf(float $timeout): ?float
@@ -243,6 +285,13 @@ class Listener
         }
         if ($port === null) {
             throw new ConnectionException('The port must be set if not using a unix based socket.');
+        }
+        // PHP before 8.4 would open another port instead.
+        if ($port < 0 || $port > self::LAST_PORT) {
+            throw new ConnectionException(sprintf(
+                'The port must be between 0 and %d.',
+                self::LAST_PORT,
+            ));
         }
 
         $scheme = $transport === Transport::Tcp && $options->isUseSsl()
