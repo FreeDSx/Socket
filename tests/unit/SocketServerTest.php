@@ -71,6 +71,24 @@ final class SocketServerTest extends TestCase
         }
     }
 
+    public function test_a_shared_listener_refuses_to_use_ssl_while_accepting(): void
+    {
+        $this->expectException(ConnectionException::class);
+        $this->expectExceptionMessage('cannot use SSL while accepting');
+
+        SocketServer::fromShared(
+            'any',
+            (new SocketServerOptions())->setUseSsl(true),
+        );
+    }
+
+    public function test_a_listener_that_is_not_shared_cannot_be_opened(): void
+    {
+        $this->expectException(ConnectionException::class);
+
+        SocketServer::fromShared('not-shared');
+    }
+
     public function test_it_should_throw_a_connection_exception_if_it_cannot_listen_on_the_ip_and_port(): void
     {
         $this->subject = new SocketServer();

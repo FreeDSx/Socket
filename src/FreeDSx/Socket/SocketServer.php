@@ -45,15 +45,22 @@ class SocketServer implements SocketServerInterface
             throw new ConnectionException('A socket server cannot accept clients over UDP.');
         }
 
-        $this->listener = Listener::bind(
+        return $this->serve(Listener::bind(
             $ip,
             $port,
             $this->options,
-        );
-        // An accepted client may take the last descriptor, leaving none to load this with.
-        class_exists(SocketAddress::class);
+        ));
+    }
 
-        return $this;
+    /**
+     * Lets another process on Windows open this listener for as long as the returned object is kept.
+     *
+     * @throws ConnectionException
+     */
+    public function shareWith(int $processId): SharedSocket
+    {
+        return $this->listener?->shareWith($processId)
+            ?? throw new ConnectionException('Only a server that listens can be shared.');
     }
 
     public function awaitClient(float $timeout = -1.0): bool
@@ -83,6 +90,15 @@ class SocketServer implements SocketServerInterface
         return $this;
     }
 
+    private function serve(Listener $listener): static
+    {
+        $this->listener = $listener;
+        // An accepted client may take the last descriptor, leaving none to load this with.
+        class_exists(SocketAddress::class);
+
+        return $this;
+    }
+
     private static function optionsForAcceptedClient(SocketServerOptions $server): SocketOptionsInterface
     {
         $clone = clone $server;
@@ -106,6 +122,21 @@ class SocketServer implements SocketServerInterface
             $ip,
             $port,
         );
+    }
+
+    /**
+     * Create a server from a listener another process shared; only one process may accept from it at a time.
+     *
+     * @throws ConnectionException
+     */
+    public static function fromShared(
+        string $id,
+        SocketServerOptions $options = new SocketServerOptions(),
+    ): SocketServer {
+        return (new self($options))->serve(Listener::openShared(
+            $id,
+            $options,
+        ));
     }
 
     /**
